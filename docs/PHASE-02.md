@@ -38,10 +38,10 @@ The layout follows `tela.png`: menu, action bar, path bar, central table, detail
 | Concept | Built | Reason |
 | --- | --- | --- |
 | Sidebar with Home, Favorites, Downloads | Omitted | The app has no filesystem browser; the entries would have been decoration. |
-| Visualizar and Excluir buttons | Omitted; named in About as unavailable | The engine cannot do either. Icons are prepared. |
-| Adicionar | "New ZIP" | The engine creates a new archive and cannot add to an existing one. |
-| Buscar button | Omitted | The search field is always visible. |
-| Editar and Ferramentas menus | Omitted | Nothing to put in them yet. |
+| "Visualizar" (View) and "Excluir" (Delete) buttons | Omitted; named in About as unavailable | The engine cannot do either. Icons are prepared. |
+| "Adicionar" (Add) button | "New ZIP" | The engine creates a new archive and cannot add to an existing one. |
+| "Buscar" (Search) button | Omitted | The search field is always visible. |
+| "Editar" (Edit) and "Ferramentas" (Tools) menus | Omitted | Nothing to put in them yet. |
 | Droplet logo, custom title bar | Approved logo, native title bar | The droplet is not the approved logo; a native title bar keeps Windows behavior. |
 | "Downloads › Projeto.zip" path | Archive name and inner folders; parent folder in details | The breadcrumbs navigate inside the archive only. |
 | Created date, large file art in details | Omitted | The listing has no creation time; the panel stays compact. |

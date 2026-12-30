@@ -9,3 +9,19 @@
 - Use small, high-value regression tests. Use external tools only for independent test and benchmark comparisons. Keep vendor executables out of project deliverables.
 - Keep the project MIT-licensed. Preserve upstream notices for bundled Blood code. Integrate encryption only after an appropriate audited implementation is approved.
 - Phase 00 is local. Obtain the owner's approval before starting Phase 01, publishing a release, or pushing to a remote.
+
+## Documentation language
+
+All repository documentation must be written in English, including README files, technical reports, roadmaps, architecture notes, build instructions and developer-facing comments or documentation added to the repository.
+
+The application's user interface must continue to support both EN-US and PT-BR. Translation strings and content specifically intended for Portuguese-speaking users may be in PT-BR.
+
+When translating existing text, preserve technical accuracy, measurements, limitations and historical meaning. Do not translate or alter quoted output, paths, commands, proper names or language examples when their original form matters.
+
+## Testing policy
+
+Prioritize test quality and meaningful risk coverage over test count. Add or update tests when they verify important behavior, security boundaries, interoperability or a realistic regression.
+
+Avoid duplicate, trivial or implementation-mirroring tests. Reuse existing coverage where appropriate. Run the checks relevant to each change, and repeat or broaden testing when new changes, failures or unresolved risks justify it.
+
+Do not remove valuable existing tests simply to reduce their number.
