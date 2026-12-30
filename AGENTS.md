@@ -8,7 +8,8 @@
 - Keep interface text available in EN-US and PT-BR. Write technical documentation in English. Preserve the crimson, graphite, and white identity and the Light, Dark, and Auto theme choices.
 - Use small, high-value regression tests. Use external tools only for independent test and benchmark comparisons. Keep vendor executables out of project deliverables.
 - Keep the project MIT-licensed. Preserve upstream notices for bundled Blood code. Integrate encryption only after an appropriate audited implementation is approved.
-- Phase 00 is local. Obtain the owner's approval before starting Phase 01, publishing a release, or pushing to a remote.
+- Do not start a new development phase without the owner's approval. On completing each phase, present the results, limitations, and a recommendation for the next one.
+- Obtain the owner's approval before publishing a release or pushing to a remote.
 
 ## Documentation language
 
