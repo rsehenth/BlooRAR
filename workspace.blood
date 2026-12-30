@@ -1,0 +1,5 @@
+/// BlooRAR workspace. `toolchain` pins the published Blood compiler every build must use.
+Workspace {
+    members: ["engine", "services", "i18n", "cli", "gui", "research"]
+    toolchain: "0.0.28"
+}

@@ -1,0 +1,15 @@
+/// Archive jobs over the file system: bounded memory, parallel, cancellable.
+Package {
+    name: "bloorar.services"
+    version: "0.0.1"
+    src: "."
+    caps: [.Fs, .Scheduler]
+    deps: [Dep { name: "bloorar.engine", caps: [] }]
+    ffi: Ffi {
+        symbols: ["GetFullPathNameW", "GetVolumeNameForVolumeMountPointW", "GetDriveTypeW", "GetVolumeInformationByHandleW", "CreateFileW", "GetFileInformationByHandleEx",
+            "GetProcessHeap", "HeapAlloc", "HeapFree", "memcpy", "NtCreateFile", "NtSetInformationFile", "WriteFile",
+            "SetFileTime", "GetLastError", "CloseHandle", "GetCurrentProcessId", "GetTickCount64", "MoveFileExW"]
+        windows: Link { libs: ["ntdll", "kernel32"] }
+    }
+    test_caps: [.Env, .Clock]
+}

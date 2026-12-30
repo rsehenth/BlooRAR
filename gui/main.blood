@@ -1,0 +1,460 @@
+namespace bloorar.gui
+
+@derive(Copy, Eq)
+enum Theme { Auto, Light, Dark }
+@derive(Copy, Eq)
+enum Menu { Closed, File, View, Help }
+@derive(Copy, Eq)
+enum Dialog { None, OpenPath, New, Extract, About }
+@derive(Copy, Eq)
+enum Busy { Idle, Opening, Creating, Verifying, Extracting }
+
+enum Msg {
+    Menu { which: Menu }
+    Show { dialog: Dialog }
+    Pick { picker: Picker }
+    OpenTyped, StartCreate, StartExtract, Verify, Cancel, Dismiss, OpenCreated, Quit, Poll, Refresh
+    SetTheme { theme: Theme }
+    SetLanguage { lang: bloorar.i18n.Language }
+    ToggleDetails
+    ZipField { change: ui.FieldChange }
+    SourceField { change: ui.FieldChange }
+    OutputField { change: ui.FieldChange }
+    DestField { change: ui.FieldChange }
+    SearchField { change: ui.FieldChange }
+    FocusSearch, ClearSearch
+    Sort { key: SortKey }
+    Select { row: u64 }
+    Activate { row: u64 }
+    Step { by: u64, back: bool }
+    Home, End, ParentFolder, Back, Forward
+    Enter { folder: u64 }
+    Wheel { dy: f32 }
+    DragStart { at: f32 }
+    Drag { at: f32 }
+    DragEnd
+    Resized { w: f32, h: f32 }
+}
+
+enum Job {
+    Open { path: str }
+    Create { path: str, inputs: Vec<str> }
+    Verify { path: str }
+    Extract { path: str, dest: str }
+}
+
+enum Reply {
+    Opened { path: str, tree: Tree }
+    Finished { report: bloorar.services.Report }
+    Failed { issue: bloorar.engine.Problem }
+}
+
+/// What the last job left to tell the person.
+struct Outcome {
+    job: Busy
+    report: Option<bloorar.services.Report> = .None
+    issue: Option<bloorar.engine.Problem> = .None
+}
+
+struct State {
+    lang: bloorar.i18n.Language = .English
+    theme: Theme = .Auto
+    system_light: bool
+    vw: f32 = 1080.0
+    vh: f32 = 700.0
+    art: Option<Art> = .None
+
+    path: str = ""
+    tree: Tree = Tree {}
+    folder: u64 = ROOT
+    history: Vec<u64> = []
+    ahead: Vec<u64> = []
+    rows: Vec<u64> = []
+    selected: Option<u64> = .None
+    top: u64 = 0
+    wheel: f32 = 0.0
+    dragging: bool = false
+    sort: SortKey = .Name
+    desc: bool = false
+    details: bool = true
+
+    menu: Menu = .Closed
+    dialog: Dialog = .None
+    zip_field: ui.TextField = ui.TextField {}
+    source_field: ui.TextField = ui.TextField {}
+    output_field: ui.TextField = ui.TextField {}
+    dest_field: ui.TextField = ui.TextField {}
+    search: ui.TextField = ui.TextField {}
+
+    busy: Busy = .Idle
+    cancelling: bool = false
+    done: u64 = 0
+    total: u64 = 0
+    created: str = ""
+    outcome: Option<Outcome> = .None
+    picker: Option<Picker> = .None
+    picker_error: Option<PickerError> = .None
+}
+
+fn tr(s: State, en: str, pt: str) -> str { bloorar.i18n.choose(s.lang, en, pt) }
+
+fn is_light(s: State) -> bool { s.theme is .Light || (s.theme is .Auto && s.system_light) }
+
+/// Ids follow the container keys used by `draw`, so focus can be moved from `update`.
+fn row_id(row: u64) -> ui.Id { ui.key("root").child("main").child("body").child("table").child("list").child("rows").index(row) }
+fn search_id() -> ui.Id { ui.key("root").child("main").child("path").child("search") }
+fn dialog_id(field: str) -> ui.Id { ui.key("root").child("modal").child("middle").child("panel").child(field) }
+
+fn refresh_rows(mut s: State) {
+    s.rows = visible_rows(s.tree, s.folder, s.search.value, s.sort, s.desc)
+    s.selected = .None
+    s.top = 0
+}
+
+fn scroll_top(mut s: State, top: u64) {
+    let page = page_rows(s)
+    let max = if s.rows.len() > page { s.rows.len() - page } else { 0 }
+    s.top = std.num.min(top, max)
+}
+
+fn select_row(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.rows.is_empty() { return }
+    let at = std.num.min(row, s.rows.len() - 1)
+    s.selected = .Some(at)
+    let page = page_rows(s)
+    if at < s.top { s.top = at }
+    if at >= s.top + page { s.top = at + 1 - page }
+    cmds.focus(row_id(at))
+}
+
+fn go(mut s: State, folder: u64) {
+    if folder == s.folder && s.search.value.is_empty() { return }
+    s.history.push(s.folder)
+    s.ahead.clear()
+    s.folder = folder
+    s.search.set("")
+    refresh_rows(mut s)
+}
+
+fn drag_to(mut s: State, at: f32) {
+    let page = page_rows(s)
+    if s.rows.len() <= page { return }
+    let share = std.num.clamp(at / list_height(s), 0.0, 1.0)
+    let centre = (share * s.rows.len().to_f32()).to_u64()
+    scroll_top(mut s, if centre > page / 2 { centre - page / 2 } else { 0 })
+}
+
+fn start(mut s: State, move job: Job, jobs: std.sync.Channel<Job>, progress: bloorar.services.Progress) {
+    if !(s.busy is .Idle) { return }
+    let kind: Busy = match job {
+        .Open { .. } => .Opening
+        .Create { .. } => .Creating
+        .Verify { .. } => .Verifying
+        .Extract { .. } => .Extracting
+    }
+    progress.reset()
+    s.cancelling = false
+    s.done = 0
+    s.total = 0
+    s.outcome = .None
+    s.picker_error = .None
+    s.menu = .Closed
+    s.dialog = .None
+    if jobs.try_send(move job).is_ok() {
+        s.busy = kind
+    }
+}
+
+fn picked(mut s: State, picker: Picker, path: str) {
+    match picker {
+        .Zip => s.zip_field.set(path)
+        .SourceFile | .SourceFolder => {
+            // Follow a new source unless the output was chosen by hand.
+            let untouched = s.output_field.value.is_empty() || s.output_field.value == "${s.source_field.value}.zip"
+            if untouched { s.output_field.set("$path.zip") }
+            s.source_field.set(path)
+        }
+        .SaveZip => s.output_field.set(path)
+        .Destination => s.dest_field.set(path)
+    }
+}
+
+fn accept(mut s: State, move reply: Reply) {
+    let job = s.busy
+    s.busy = .Idle
+    match move reply {
+        .Opened { path, tree } => {
+            s.path = move path
+            s.tree = move tree
+            s.folder = ROOT
+            s.history.clear()
+            s.ahead.clear()
+            s.search.set("")
+            refresh_rows(mut s)
+            let name = file_name(s.path)
+            let stem = if name.lower().ends_with(".zip") { name[0..name.len() - 4].clone() } else { "$name-files" }
+            s.dest_field.set("${parent_path(s.path)}\\$stem")
+        }
+        .Finished { report } => s.outcome = .Some(Outcome { job, report: .Some(move report) })
+        .Failed { issue } => s.outcome = .Some(Outcome { job, issue: .Some(move issue) })
+    }
+}
+
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress) {
+    match move msg {
+        .Menu { which } => s.menu = if s.menu == which { .Closed } else { which }
+        .Show { dialog } => {
+            s.menu = .Closed
+            if s.busy is .Idle {
+                s.dialog = dialog
+                // Typing into a kept value would append to the old path.
+                if dialog is .OpenPath {
+                    s.zip_field.set("")
+                    cmds.focus(dialog_id("zip"))
+                }
+                if dialog is .New {
+                    s.source_field.set("")
+                    s.output_field.set("")
+                    cmds.focus(dialog_id("source"))
+                }
+                if dialog is .Extract { cmds.focus(dialog_id("dest")) }
+            }
+        }
+        .Pick { picker } => {
+            s.menu = .Closed
+            if s.busy is .Idle {
+                s.picker = .Some(picker)
+                cmds.after(std.time.millis(1), .Refresh)
+            }
+        }
+        .OpenTyped => {
+            let path = s.zip_field.value.trim()
+            if !path.is_empty() { start(mut s, .Open { path: path.clone() }, jobs, progress) }
+        }
+        .OpenCreated => {
+            let path = s.created.clone()
+            start(mut s, .Open { path }, jobs, progress)
+        }
+        .StartCreate => {
+            let source = s.source_field.value.trim().clone()
+            let out = s.output_field.value.trim().clone()
+            if !source.is_empty() && out.is_empty() {
+                // A typed source gets the same suggestion a picked one does; a second Enter confirms it.
+                let base = if source.ends_with("\\") || source.ends_with("/") { source[0..source.len() - 1].clone() } else { source.clone() }
+                s.output_field.set("$base.zip")
+            } else if !source.is_empty() {
+                if !out.lower().ends_with(".zip") { out.push(".zip") }
+                s.created = out.clone()
+                start(mut s, .Create { path: move out, inputs: [move source] }, jobs, progress)
+            }
+        }
+        .StartExtract => {
+            let dest = s.dest_field.value.trim().clone()
+            if !s.path.is_empty() && !dest.is_empty() {
+                let path = s.path.clone()
+                start(mut s, .Extract { path, dest: move dest }, jobs, progress)
+            }
+        }
+        .Verify => {
+            if !s.path.is_empty() {
+                let path = s.path.clone()
+                start(mut s, .Verify { path }, jobs, progress)
+            }
+        }
+        .Cancel => { s.cancelling = true; progress.cancel() }
+        .Dismiss => { s.outcome = .None; s.picker_error = .None }
+        .Quit => cmds.quit()
+        .SetTheme { theme } => { s.theme = theme; s.menu = .Closed }
+        .SetLanguage { lang } => { s.lang = lang; s.menu = .Closed }
+        .ToggleDetails => { s.details = !s.details; s.menu = .Closed }
+        .ZipField { change } => { let _ = s.zip_field.apply_change(change) }
+        .SourceField { change } => { let _ = s.source_field.apply_change(change) }
+        .OutputField { change } => { let _ = s.output_field.apply_change(change) }
+        .DestField { change } => { let _ = s.dest_field.apply_change(change) }
+        .SearchField { change } => {
+            let before = s.search.value.clone()
+            let _ = s.search.apply_change(change)
+            if s.search.value != before { refresh_rows(mut s) }
+        }
+        .FocusSearch => cmds.focus(search_id())
+        .ClearSearch => { s.search.set(""); refresh_rows(mut s) }
+        .Sort { key } => {
+            s.desc = s.sort == key && !s.desc
+            s.sort = key
+            refresh_rows(mut s)
+        }
+        .Select { row } => select_row(mut s, row, mut cmds)
+        .Activate { row } => {
+            if row < s.rows.len() {
+                let item = s.rows[row]
+                if s.tree.items[item].is_dir {
+                    go(mut s, item)
+                    select_row(mut s, 0, mut cmds)
+                } else {
+                    select_row(mut s, row, mut cmds)
+                }
+            }
+        }
+        .Step { by, back } => {
+            let row = match s.selected {
+                .Some(at) => if !back { at + by } else if at > by { at - by } else { 0 }
+                .None => s.top
+            }
+            select_row(mut s, row, mut cmds)
+        }
+        .Home => select_row(mut s, 0, mut cmds)
+        .End => select_row(mut s, std.u64.MAX, mut cmds)
+        .ParentFolder => {
+            if s.folder != ROOT {
+                let up = s.tree.items[s.folder].parent
+                go(mut s, up)
+            }
+        }
+        .Back => {
+            if !s.history.is_empty() {
+                s.ahead.push(s.folder)
+                s.folder = s.history.pop() catch { NotFound { .. } => ROOT }
+                s.search.set("")
+                refresh_rows(mut s)
+            }
+        }
+        .Forward => {
+            if !s.ahead.is_empty() {
+                s.history.push(s.folder)
+                s.folder = s.ahead.pop() catch { NotFound { .. } => ROOT }
+                s.search.set("")
+                refresh_rows(mut s)
+            }
+        }
+        .Enter { folder } => go(mut s, folder)
+        .Wheel { dy } => {
+            s.wheel += dy
+            let lines = (std.f32.abs(s.wheel) / ROW_H).to_u64()
+            if lines > 0 {
+                let down = s.wheel > 0.0
+                s.wheel = 0.0
+                let top = if down { s.top + lines } else if s.top > lines { s.top - lines } else { 0 }
+                scroll_top(mut s, top)
+            }
+        }
+        .DragStart { at } => { s.dragging = true; drag_to(mut s, at) }
+        .Drag { at } => { if s.dragging { drag_to(mut s, at) } }
+        .DragEnd => s.dragging = false
+        .Resized { w, h } => {
+            s.vw = w
+            s.vh = h
+            let top = s.top
+            scroll_top(mut s, top)
+        }
+        .Refresh => ()
+        .Poll => {
+            s.done = progress.done.load(.Relaxed)
+            s.total = progress.total.load(.Relaxed)
+            match replies.try_recv() {
+                .Ok(reply) => accept(mut s, move reply)
+                _ => {}
+            }
+        }
+    }
+}
+
+fn work(job: Job, progress: bloorar.services.Progress) -> Reply
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish }
+    fails { bloorar.engine.Problem }
+{
+    match job {
+        .Open { path } => {
+            let listed = bloorar.services.list(path, bloorar.engine.Limits {})?
+            .Opened { path: path.clone(), tree: build_tree(listed.entries) }
+        }
+        .Create { path, inputs } => .Finished { report: bloorar.services.create(path, inputs, bloorar.services.Options {}, progress)? }
+        .Verify { path } => .Finished { report: bloorar.services.verify(bloorar.services.list(path, bloorar.engine.Limits {})?, progress) }
+        .Extract { path, dest } => .Finished { report: bloorar.services.extract(bloorar.services.list(path, bloorar.engine.Limits {})?, dest, .Refuse, progress)? }
+    }
+}
+
+fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress)
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish }
+{
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let reply = work(job, progress) catch { issue => Reply.Failed { issue } }
+        if !replies.try_send(move reply).is_ok() { return }
+    }
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
+    let spec = ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 700.0 }, min: .Some(ui.Size { w: 720.0, h: 480.0 }) },
+        theme: if is_light(s) { .Light } else { .Dark },
+    }
+    let title = if s.path.is_empty() { "BlooRAR" } else { "${file_name(s.path)} - BlooRAR" }
+    sh.window_with(0u8, title, spec)
+    sh.on_change({ info => Msg.Resized { w: info.w, h: info.h } })
+    if !(s.busy is .Idle) { sh.every("poll", std.time.millis(80), .Poll) }
+}
+
+/// Primary language id 0x16 is Portuguese.
+@target(os: "windows")
+extern service WinLocale {
+    fn ui_language() -> u16 = "GetUserDefaultUILanguage"
+}
+
+/// The pinned UI host exports this narrow Windows appearance query.
+@target(os: "windows")
+extern service WinAppearance {
+    fn prefs(mut flags: u32, count: u32) -> u32 = "blood_win_system_appearance"
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock } {
+    let system_light = if std.os.target() is .Windows {
+        provide { WinAppearance } {
+            let flags: u32 = 0
+            WinAppearance.prefs(mut flags, 1) == 1 && flags & 1 != 0
+        }
+    } else { false }
+    let lang: bloorar.i18n.Language = if std.os.target() is .Windows {
+        provide { WinLocale } { if WinLocale.ui_language() & 0x3ff == 0x16 { .Portuguese } else { .English } }
+    } else { .English }
+    provide { bloorar.services.WinExtract, bloorar.services.WinPublish, WinPicker, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+        scope {
+            let jobs = std.sync.Channel.new<Job>(1)
+            let replies = std.sync.Channel.new<Reply>(1)
+            let progress = bloorar.services.Progress.new()
+            let state = State { system_light: system_light, lang }
+            let task = fork { worker(jobs, replies, progress) }
+            let runner = ui.app.Runner.open<u8, Msg>()
+            while runner.next(mut state, shell, { _, s, mut v => draw(s, mut v) },
+                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, replies, progress) }) {
+                if state.art is .None {
+                    let _ = runner.with_window(0u8, { mut w => state.art = .Some(upload_art(mut w)) })
+                    runner.invalidate_all()
+                    runner.wake_now()
+                }
+                if state.picker is .Some(picker) {
+                    state.picker = .None
+                    state.picker_error = .None
+                    let chosen = pick_path(picker, state.lang) catch { p => { state.picker_error = .Some(p); .None } }
+                    if chosen is .Some(path) {
+                        picked(mut state, picker, path)
+                        // The toolbar picker opens at once; a dialog only receives the path.
+                        if picker is .Zip && state.dialog is .None && state.busy is .Idle && jobs.try_send(.Open { path: path.clone() }).is_ok() {
+                            state.busy = .Opening
+                            state.outcome = .None
+                        }
+                    }
+                    runner.invalidate_all()
+                    runner.wake_now()
+                }
+            }
+            runner.close()
+            progress.cancel()
+            jobs.close()
+            replies.close()
+            task.join_ok()
+            let _ = std.sync.Channel.into_vec(move jobs)
+            let _ = std.sync.Channel.into_vec(move replies)
+            0
+        }
+    }
+}

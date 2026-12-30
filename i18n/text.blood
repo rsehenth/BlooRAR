@@ -1,0 +1,43 @@
+namespace bloorar.i18n
+
+@derive(Copy, Eq)
+pub enum Language { English, Portuguese }
+
+pub fn choose(lang: Language, en: str, pt: str) -> str {
+    if lang is .Portuguese { pt.clone() } else { en.clone() }
+}
+
+pub fn volume_policy(lang: Language) -> str {
+    choose(lang, "Extraction requires local NTFS. ZIP creation has been tested on NTFS only.",
+        "A extração requer NTFS local. A criação de ZIP foi testada somente em NTFS.")
+}
+
+pub fn extraction_note(lang: Language) -> str {
+    choose(lang, "Needs a local NTFS drive. Existing files are never replaced. If the job fails or you cancel it, files already extracted stay there.",
+        "Requer uma unidade NTFS local. Arquivos existentes nunca são substituídos. Se a operação falhar ou for cancelada, o que já foi extraído permanece.")
+}
+
+pub fn problem(lang: Language, value: bloorar.engine.Problem) -> str {
+    match value {
+        .Io { path, kind } => suffix(lang, "File operation failed", "Falha ao acessar arquivo", " ($kind): $path")
+        .WindowsOutput { path, code } => suffix(lang, "Windows output operation failed", "Falha na gravação no Windows", " (NTSTATUS $code): $path")
+        .ExtractionUnavailable => choose(lang, "This extraction mode is unavailable", "Este modo de extração não está disponível")
+        .DestinationVolume { path } => suffix(lang, "Extraction requires a local NTFS drive", "A extração requer uma unidade NTFS local", " — $path")
+        .Archive { path, error } => suffix(lang, "Rejected archive", "Arquivo rejeitado", " ($error): $path")
+        .NotSupported { path, kind } => suffix(lang, "Unsupported format", "Formato sem suporte", " ($kind): $path")
+        .Method { name, method } => suffix(lang, "Unsupported compression method", "Método de compactação sem suporte", " ($method): $name")
+        .Encrypted { name } => suffix(lang, "Encrypted entry", "Entrada criptografada", ": $name")
+        .Name { name, why } => suffix(lang, "Unsafe member name", "Nome de entrada inseguro", " ($why): $name")
+        .Duplicate { name } => suffix(lang, "Duplicate member", "Entrada duplicada", ": $name")
+        .Link { name } => suffix(lang, "Link refused", "Link recusado", ": $name")
+        .Damaged { name } => suffix(lang, "Damaged member", "Entrada corrompida", ": $name")
+        .Changed { path } => suffix(lang, "Input changed", "O arquivo de entrada mudou", ": $path")
+        .Cancelled => choose(lang, "Operation cancelled", "Operação cancelada")
+    }
+}
+
+fn suffix(lang: Language, en: str, pt: str, tail: str) -> str {
+    let result = choose(lang, en, pt)
+    result.push(tail)
+    result
+}

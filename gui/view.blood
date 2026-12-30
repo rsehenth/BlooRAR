@@ -1,0 +1,769 @@
+/// The whole window, from the current state. Layout numbers are in logical points; the host scales them.
+namespace bloorar.gui
+
+const ROW_H: f32 = 30.0
+const MENU_H: f32 = 32.0
+const TOOL_H: f32 = 56.0
+const PATH_H: f32 = 46.0
+const HEAD_H: f32 = 30.0
+const STATUS_H: f32 = 28.0
+const BANNER_H: f32 = 76.0
+const DETAILS_W: f32 = 248.0
+const BAR_W: f32 = 12.0
+
+@derive(Copy)
+struct Art {
+    logo: ui.ImageId
+    mark: ui.ImageId
+    /// Each action icon twice: tinted for the light theme, then for the dark one.
+    add: [ui.ImageId; 2]
+    extract: [ui.ImageId; 2]
+    verify: [ui.ImageId; 2]
+    search: [ui.ImageId; 2]
+}
+
+fn tinted(alpha: [u8], color: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(alpha.len() * 4)
+    for a in alpha {
+        out.push(color[0])
+        out.push(color[1])
+        out.push(color[2])
+        out.push(a)
+    }
+    out
+}
+
+fn upload_art(mut w: ui.Window) -> Art needs { ui.WindowHost } {
+    let light = [122u8, 18u8, 48u8]
+    let dark = [240u8, 135u8, 160u8]
+    let side = ICON_SIDE
+    let add = ICON_ADD.to_vec()
+    let extract = ICON_EXTRACT.to_vec()
+    let verify = ICON_VERIFY.to_vec()
+    let search = ICON_SEARCH.to_vec()
+    Art {
+        logo: w.upload_image(LOGO_RGBA.to_vec(), LOGO_SIDE, LOGO_SIDE),
+        mark: w.upload_image(MARK_RGBA.to_vec(), MARK_SIDE, MARK_SIDE),
+        add: [w.upload_image(tinted(add, light), side, side), w.upload_image(tinted(add, dark), side, side)],
+        extract: [w.upload_image(tinted(extract, light), side, side), w.upload_image(tinted(extract, dark), side, side)],
+        verify: [w.upload_image(tinted(verify, light), side, side), w.upload_image(tinted(verify, dark), side, side)],
+        search: [w.upload_image(tinted(search, light), side, side), w.upload_image(tinted(search, dark), side, side)],
+    }
+}
+
+struct Palette {
+    window: ui.Color
+    list: ui.Color
+    border: ui.Color
+    /// Input outlines need 3:1 against their surroundings; separators do not.
+    field_edge: ui.Color
+    ink: ui.Color
+    muted: ui.Color
+    accent: ui.Color
+    fill: ui.Color
+    fill_hover: ui.Color
+    on_fill: ui.Color
+    hover: ui.Color
+    folder: ui.Color
+    ok: ui.Color
+    danger: ui.Color
+    scrim: ui.Color
+}
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn palette(light: bool) -> Palette {
+    if light {
+        Palette { window: rgb(0xf6f3f2), list: rgb(0xffffff), border: rgb(0xded8d7), field_edge: rgb(0x8a8288), ink: rgb(0x1e1d22), muted: rgb(0x5d5861),
+            accent: rgb(0x7a1230), fill: rgb(0x7a1230), fill_hover: rgb(0x961a3d), on_fill: rgb(0xffffff), hover: rgb(0xeee6e7),
+            folder: rgb(0xb57d0c), ok: rgb(0x1c6b42), danger: rgb(0xa8201a), scrim: ui.Color.from_rgb(0x1e1d22, 0.45) }
+    } else {
+        Palette { window: rgb(0x26252b), list: rgb(0x1c1b20), border: rgb(0x3d3b45), field_edge: rgb(0x75727f), ink: rgb(0xeeecf0), muted: rgb(0xb2adb9),
+            accent: rgb(0xf087a0), fill: rgb(0x99203f), fill_hover: rgb(0xb02a4d), on_fill: rgb(0xffffff), hover: rgb(0x34323a),
+            folder: rgb(0xe3b04b), ok: rgb(0x7fd1a6), danger: rgb(0xff8f85), scrim: ui.Color.from_rgb(0x000000, 0.6) }
+    }
+}
+
+fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: size } })
+}
+
+fn strong(mut v: ui.View<Msg>, color: ui.Color, size: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, ui.FACE_SEMIBOLD) })
+}
+
+fn primary(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(p.fill), hover_bg: .Some(p.fill_hover), color: .Some(p.on_fill), radius: 6.0, border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.ink),
+        pad: ui.Insets.xy(14.0, 7.0), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+}
+
+fn secondary(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(p.list), hover_bg: .Some(p.hover), color: .Some(p.ink), border: .Some(p.border), pressed_border: .Some(p.accent), border_w: 1.0,
+        radius: 6.0, pad: ui.Insets.xy(14.0, 7.0), font: ui.Font { size_pt: 13.0 } })
+}
+
+fn ghost(mut v: ui.View<Msg>, p: Palette, bg: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.hover), color: .Some(p.ink), radius: 5.0, border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.accent), pad: ui.Insets.xy(10.0, 5.0), font: ui.Font { size_pt: 13.0 } })
+}
+
+fn line(mut v: ui.View<Msg>, key: str, p: Palette) {
+    let style = v.style(ui.Style { bg: .Some(p.border) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style })
+}
+
+/// A Segoe Fluent glyph, centred in a `side` square.
+fn glyph(mut v: ui.View<Msg>, key: str, symbol: str, side: f32, size: f32, color: ui.Color) {
+    v.system_symbol(key, symbol, side, size, 0u8, .Color { color })
+}
+
+/// Cuts `text` with an ellipsis so it fits `width`.
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> str {
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let low: u64 = 0
+    let high = text.len()
+    while low < high {
+        let mid = text.floor_char_boundary((low + high + 1) / 2)
+        if mid <= low { break }
+        let head = "${text[0..mid]}…"
+        if v.measure_text(head, font) <= width { low = mid } else { high = mid - 1 }
+    }
+    "${text[0..text.floor_char_boundary(low)]}…"
+}
+
+fn list_height(s: State) -> f32 {
+    let banner = if s.outcome.is_some() || s.picker_error.is_some() { BANNER_H } else { 0.0 }
+    s.vh - MENU_H - TOOL_H - PATH_H - HEAD_H - STATUS_H - banner - 3.0
+}
+
+fn page_rows(s: State) -> u64 {
+    let n = list_height(s) / ROW_H
+    if n < 1.0 { 1 } else { n.to_u64() }
+}
+
+fn details_shown(s: State) -> bool { s.details && !s.path.is_empty() && s.vw >= 900.0 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = palette(is_light(s))
+    let root = v.style(ui.Style { bg: .Some(p.window) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            menu_bar(mut v, s, p)
+            toolbar(mut v, s, p)
+            line(mut v, "tool-line", p)
+            path_bar(mut v, s, p)
+            line(mut v, "path-line", p)
+            let list = v.style(ui.Style { bg: .Some(p.list) })
+            v.row("body", ui.Box { w: .Fill, h: .Fill, style: list }) { mut v =>
+                if s.path.is_empty() { welcome(mut v, s, p) } else { table(mut v, s, p) }
+                if details_shown(s) { details(mut v, s, p) }
+            }
+            banner(mut v, s, p)
+            line(mut v, "status-line", p)
+            status_bar(mut v, s, p)
+        }
+        if !(s.menu is .Closed) { menu_overlay(mut v, s, p) }
+        if !(s.dialog is .None) { dialog_overlay(mut v, s, p) }
+        if s.busy is .Creating | .Verifying | .Extracting { progress_overlay(mut v, s, p) }
+    }
+    if s.menu is .Closed && s.dialog is .None && s.busy is .Idle { shortcuts(mut v, s) }
+}
+
+/// A Ctrl shortcut on a lowercase letter.
+fn ctrl(mut v: ui.View<Msg>, letter: u32, move msg: Msg) { v.key(.Char { ch: letter }, ui.Mods { cmd: true }, move msg) }
+
+fn shortcuts(mut v: ui.View<Msg>, s: State) {
+    ctrl(mut v, 111, .Pick { picker: .Zip }) // O
+    ctrl(mut v, 108, .Show { dialog: .OpenPath }) // L
+    ctrl(mut v, 110, .Show { dialog: .New }) // N
+    if s.path.is_empty() { return }
+    ctrl(mut v, 101, .Show { dialog: .Extract }) // E
+    ctrl(mut v, 116, .Verify) // T
+    ctrl(mut v, 102, .FocusSearch) // F
+    let page = page_rows(s)
+    v.key(.Up, ui.Mods {}, .Step { by: 1, back: true })
+    v.key(.Down, ui.Mods {}, .Step { by: 1, back: false })
+    v.key(.PageUp, ui.Mods {}, .Step { by: page, back: true })
+    v.key(.PageDown, ui.Mods {}, .Step { by: page, back: false })
+    v.key(.Home, ui.Mods {}, .Home)
+    v.key(.End, ui.Mods {}, .End)
+    v.key(.Backspace, ui.Mods {}, .ParentFolder)
+    v.key(.Left, ui.Mods { opt: true }, .Back)
+    v.key(.Right, ui.Mods { opt: true }, .Forward)
+    if !s.search.value.is_empty() { v.key(.Escape, ui.Mods {}, .ClearSearch) }
+}
+
+fn menu_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(6.0, 2.0) })
+    v.row("menus", ui.Box { w: .Fill, h: .Fixed { pt: MENU_H }, gap: 2.0, align: .Center, style: bar }) { mut v =>
+        let style = ghost(mut v, p, p.window)
+        v.button_box("file", tr(s, "File", "Arquivo"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .File })
+        v.button_box("view", tr(s, "View", "Exibir"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .View })
+        v.button_box("help", tr(s, "Help", "Ajuda"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .Help })
+    }
+}
+
+fn tool(mut v: ui.View<Msg>, p: Palette, key: str, label: str, image: Option<ui.ImageId>, symbol: str, enabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style { hover_bg: .Some(if enabled { p.hover } else { p.window }), radius: 7.0, border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.accent), pad: ui.Insets.xy(12.0, 6.0) })
+    let ink = text_style(mut v, if enabled { p.ink } else { p.muted }, 14.0)
+    let faded = v.style(ui.Style { opacity: if enabled { 1.0 } else { 0.4 } })
+    let g = v.open_row(key, ui.Box { w: .Hug, h: .Fixed { pt: 42.0 }, gap: 9.0, align: .Center, style })
+    if image is .Some(id) { v.image_styled("icon", ui.Size { w: 24.0, h: 24.0 }, id, faded) }
+    else { glyph(mut v, "icon", symbol, 24.0, 21.0, if enabled { p.accent } else { p.muted }) }
+    v.text("label", label, ink)
+    v.end(move g)
+    if enabled {
+        v.on_click(move msg)
+    }
+    v.describe_label(label)
+}
+
+fn toolbar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0) })
+    let shade: u64 = if is_light(s) { 0 } else { 1 }
+    let has_zip = !s.path.is_empty()
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed { pt: TOOL_H }, gap: 4.0, align: .Center, style: bar }) { mut v =>
+        let art = s.art
+        let add: Option<ui.ImageId> = if art is .Some(a) { .Some(a.add[shade]) } else { .None }
+        let out: Option<ui.ImageId> = if art is .Some(a) { .Some(a.extract[shade]) } else { .None }
+        let check: Option<ui.ImageId> = if art is .Some(a) { .Some(a.verify[shade]) } else { .None }
+        tool(mut v, p, "new", tr(s, "New ZIP", "Novo ZIP"), add, "plus", true, .Show { dialog: .New })
+        tool(mut v, p, "open", tr(s, "Open", "Abrir"), .None, "folder", true, .Pick { picker: .Zip })
+        tool(mut v, p, "extract", tr(s, "Extract", "Extrair"), out, "square.and.arrow.down", has_zip, .Show { dialog: .Extract })
+        tool(mut v, p, "verify", tr(s, "Verify", "Verificar"), check, "checkmark.circle", has_zip, .Verify)
+    }
+}
+
+fn nav(mut v: ui.View<Msg>, p: Palette, key: str, symbol: str, label: str, enabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style { bg: .Some(p.list), hover_bg: .Some(if enabled { p.hover } else { p.list }), border: .Some(p.border),
+        pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0 })
+    let g = v.open_row(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, justify: .Center, align: .Center, style })
+    glyph(mut v, "icon", symbol, 16.0, 13.0, if enabled { p.ink } else { p.border })
+    v.end(move g)
+    if enabled {
+        v.on_click(move msg)
+    }
+    v.describe_label(label)
+}
+
+fn path_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0) })
+    v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: PATH_H }, gap: 6.0, align: .Center, style: bar }) { mut v =>
+        nav(mut v, p, "back", "arrow.left", tr(s, "Back", "Voltar"), !s.history.is_empty(), .Back)
+        nav(mut v, p, "forward", "arrow.right", tr(s, "Forward", "Avançar"), !s.ahead.is_empty(), .Forward)
+        nav(mut v, p, "up", "arrow.up", tr(s, "Up one folder", "Pasta acima"), s.folder != ROOT, .ParentFolder)
+        let crumbs = v.style(ui.Style { bg: .Some(p.list), border: .Some(p.border), pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0,
+            pad: ui.Insets.xy(8.0, 2.0), clip_children: true })
+        v.row("crumbs", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 4.0, align: .Center, style: crumbs }) { mut v =>
+            breadcrumbs(mut v, s, p)
+        }
+        if !s.path.is_empty() {
+            if s.art is .Some(a) { v.image("search-icon", ui.Size { w: 18.0, h: 18.0 }, a.search[if is_light(s) { 0 } else { 1 }]) }
+            // No explicit color: the placeholder then uses the muted theme ink.
+            let style = v.style(ui.Style { bg: .Some(p.list), border: .Some(p.field_edge), pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0 })
+            let width = if s.vw >= 900.0 { 240.0 } else { 150.0 }
+            v.text_field("search", tr(s, "Search in archive", "Buscar no arquivo"), s.search,
+                ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: 32.0 }, style }, { move change => Msg.SearchField { change: move change } })
+        }
+    }
+}
+
+fn breadcrumbs(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let plain = text_style(mut v, p.muted, 13.0)
+    if s.path.is_empty() {
+        v.text("none", tr(s, "No archive open", "Nenhum arquivo aberto"), plain)
+        return
+    }
+    let chain: Vec<u64> = []
+    let at = s.folder
+    while at != ROOT {
+        chain.push(at)
+        at = s.tree.items[at].parent
+    }
+    let style = ghost(mut v, p, p.list)
+    let font = ui.Font { size_pt: 13.0 }
+    if s.art is .Some(a) { v.image("zip", ui.Size { w: 18.0, h: 18.0 }, a.mark) }
+    let name = fit(mut v, file_name(s.path), 200.0, font)
+    v.button_styled("archive", name, style, .Enter { folder: ROOT })
+    // Deep paths keep only the last two folders; Back and Up reach the rest.
+    let shown = std.num.min(chain.len(), 2)
+    if chain.len() > shown { v.text("gap", "›  …", plain) }
+    for i in 0..shown {
+        let folder = chain[shown - 1 - i]
+        let label = fit(mut v, s.tree.items[folder].name, 150.0, font)
+        v.text_box("sep-$i", "›", .Fixed { pt: 10.0 }, .Hug, plain)
+        v.button_styled("crumb-$i", label, style, .Enter { folder })
+    }
+}
+
+fn welcome(mut v: ui.View<Msg>, s: State, p: Palette) {
+    v.col("welcome", ui.Box { w: .Fill, h: .Fill, gap: 12.0, justify: .Center, align: .Center }) { mut v =>
+        if s.busy is .Opening {
+            let note = text_style(mut v, p.muted, 14.0)
+            v.text("loading", tr(s, "Opening the archive…", "Abrindo o arquivo…"), note)
+            return
+        }
+        if s.art is .Some(a) { v.image("logo", ui.Size { w: 96.0, h: 96.0 }, a.logo) }
+        let title = strong(mut v, p.ink, 20.0)
+        let note = text_style(mut v, p.muted, 13.0)
+        v.text("title", tr(s, "Open a ZIP archive", "Abra um arquivo ZIP"), title)
+        v.text("note", tr(s, "See what is inside, verify it, extract it, or create a new one.",
+            "Veja o conteúdo, verifique, extraia ou crie um novo."), note)
+        v.row("buttons", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            let main = primary(mut v, p)
+            let other = secondary(mut v, p)
+            v.button_styled("choose", tr(s, "Open ZIP…", "Abrir ZIP…"), main, .Pick { picker: .Zip })
+            v.button_styled("create", tr(s, "New ZIP…", "Novo ZIP…"), other, .Show { dialog: .New })
+            v.button_styled("typed", tr(s, "Open by path…", "Abrir por caminho…"), other, .Show { dialog: .OpenPath })
+        }
+    }
+}
+
+@derive(Copy)
+struct Columns { name: f32, size: bool, packed: bool, kind: bool, date: bool }
+
+fn columns(s: State) -> Columns {
+    let width = s.vw - (if details_shown(s) { DETAILS_W } else { 0.0 }) - BAR_W
+    let packed = width >= 600.0
+    let kind = width >= 760.0
+    let date = width >= 500.0
+    let fixed = 90.0 + (if packed { 100.0 } else { 0.0 }) + (if kind { 120.0 } else { 0.0 }) + (if date { 134.0 } else { 0.0 })
+    Columns { name: width - fixed, size: true, packed, kind, date }
+}
+
+fn heading(mut v: ui.View<Msg>, s: State, p: Palette, key: str, label: str, width: f32, sort: SortKey, right: bool) {
+    let style = v.style(ui.Style { bg: .Some(p.list), hover_bg: .Some(p.hover), color: .Some(p.ink), border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.accent), pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), text_align: .Some(if right { .Right } else { .Left }) })
+    let mark = if s.sort != sort { "" } else if s.desc { "  ▾" } else { "  ▴" }
+    v.button_box(key, "$label$mark", .Fixed { pt: width }, .Fixed { pt: HEAD_H }, style, .Sort { key: sort })
+}
+
+fn table(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let c = columns(s)
+    v.col("table", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD_H } }) { mut v =>
+            heading(mut v, s, p, "name", tr(s, "Name", "Nome"), c.name, .Name, false)
+            if c.size { heading(mut v, s, p, "size", tr(s, "Size", "Tamanho"), 90.0, .Size, true) }
+            if c.packed { heading(mut v, s, p, "packed", tr(s, "Packed", "Compactado"), 100.0, .Packed, true) }
+            if c.kind { heading(mut v, s, p, "kind", tr(s, "Type", "Tipo"), 120.0, .Type, false) }
+            if c.date { heading(mut v, s, p, "date", tr(s, "Modified", "Modificado"), 134.0, .Modified, false) }
+        }
+        line(mut v, "head-line", p)
+        if s.busy is .Opening || s.rows.is_empty() {
+            let note = text_style(mut v, p.muted, 14.0)
+            let text = if s.busy is .Opening { tr(s, "Opening the archive…", "Abrindo o arquivo…") }
+                else if !s.search.value.trim().is_empty() { tr(s, "No names match this search.", "Nenhum nome corresponde à busca.") }
+                else if s.tree.items.is_empty() { tr(s, "This ZIP is empty.", "Este ZIP está vazio.") }
+                else { tr(s, "This folder is empty.", "Esta pasta está vazia.") }
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v => v.text("text", text, note) }
+        } else {
+            v.row("list", ui.Box { w: .Fill, h: .Fill }) { mut v => rows(mut v, s, p, c) }
+            v.on_input_masked(ui.InputMask.of(.Wheel), { move e =>
+                match e.kind {
+                    .Wheel { dy, .. } => .Send(Msg.Wheel { dy })
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
+
+fn rows(mut v: ui.View<Msg>, s: State, p: Palette, c: Columns) {
+    let font = ui.Font { size_pt: 13.0 }
+    let page = page_rows(s)
+    let end = std.num.min(s.rows.len(), s.top + page)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("rows", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        for row in s.top..end {
+            let item = s.tree.items[s.rows[row]]
+            let selected = if s.selected is .Some(at) { at == row } else { false }
+            let ink = if selected { p.on_fill } else { p.ink }
+            let body = v.style(ui.Style { bg: if selected { .Some(p.fill) } else { .None },
+                hover_bg: .Some(if selected { p.fill } else { p.hover }), border: .Some(ui.Color.clear()), border_w: 1.0,
+                pressed_border: .Some(if selected { p.on_fill } else { p.accent }), clip_children: true })
+            let text = text_style(mut v, ink, 13.0)
+            let right = v.style(ui.Style { color: .Some(ink), font, text_align: .Some(.Right), pad: ui.Insets.xy(8.0, 0.0) })
+            let left = v.style(ui.Style { color: .Some(ink), font, pad: ui.Insets.xy(8.0, 0.0) })
+            let g = v.open_row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, style: body })
+            v.row("name", ui.Box { w: .Fixed { pt: c.name }, gap: 8.0, align: .Center }) { mut v =>
+                v.spacer("pad", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+                let tint = if selected { p.on_fill } else if item.is_dir { p.folder } else { p.muted }
+                glyph(mut v, "icon", file_glyph(item), 18.0, 15.0, tint)
+                // A search lists names from every folder, so say which one.
+                let shown = if s.search.value.trim().is_empty() || item.parent == ROOT { item.name.clone() }
+                    else { "${item.name}  —  ${s.tree.items[item.parent].name}" }
+                let name = fit(mut v, shown, c.name - 44.0, font)
+                v.text("text", name, text)
+            }
+            if c.size { v.text_box("size", format_size(item.size, s.lang), .Fixed { pt: 90.0 }, .Hug, right) }
+            if c.packed { v.text_box("packed", format_size(item.packed, s.lang), .Fixed { pt: 100.0 }, .Hug, right) }
+            if c.kind {
+                let kind = fit(mut v, type_name(item, s.lang), 102.0, font)
+                v.text_box("kind", kind, .Fixed { pt: 120.0 }, .Hug, left)
+            }
+            if c.date { v.text_box("date", format_time(item.time, s.lang), .Fixed { pt: 134.0 }, .Hug, left) }
+            v.end(move g)
+            v.on_click(.Select { row })
+            v.on_key(.Enter, ui.Mods {}, .Activate { row })
+            v.on_input_masked(ui.InputMask.of(.Down), { move e =>
+                match e.kind {
+                    .Down { clicks, .. } if clicks >= 2 => .Send(Msg.Activate { row })
+                    _ => .Pass
+                }
+            })
+            v.describe_label(item.name)
+        }
+    }
+    scrollbar(mut v, s, p)
+}
+
+fn file_glyph(item: Item) -> str {
+    if item.is_dir { return "folder" }
+    // Names the Windows host maps to Segoe Fluent Icons; others draw a bullet.
+    match extension(item.lower) {
+        "blood" | "rs" | "c" | "h" | "cpp" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "xml" | "html" | "css" =>
+            "chevron.left.forwardslash.chevron.right"
+        "txt" | "md" | "log" | "csv" => "doc.text"
+        "zip" | "rar" | "7z" | "gz" | "tar" | "xz" => "doc.on.doc"
+        "exe" | "msi" => "display"
+        "dll" | "sys" => "gearshape"
+        _ => "doc"
+    }
+}
+
+fn scrollbar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let page = page_rows(s)
+    let height = list_height(s)
+    let track = v.style(ui.Style { bg: .Some(p.window) })
+    let thumb = v.style(ui.Style { bg: .Some(if s.dragging { p.accent } else { p.muted }), radius: 3.0 })
+    v.col("bar", ui.Box { w: .Fixed { pt: BAR_W }, h: .Fill, align: .Center, style: track }) { mut v =>
+        if s.rows.len() > page {
+            let total = s.rows.len().to_f32()
+            let size = std.num.max(28.0, height * page.to_f32() / total)
+            let free = height - size
+            let at = free * s.top.to_f32() / (s.rows.len() - page).to_f32()
+            v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: at })
+            v.rect("thumb", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: size }, style: thumb })
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Down).union(ui.InputMask.of(.Move)).union(ui.InputMask.of(.Up)).union(ui.InputMask.of(.Cancel)), { move e =>
+        match e.kind {
+            .Down { .. } => .Send(Msg.DragStart { at: e.y })
+            .Move => .Send(Msg.Drag { at: e.y })
+            .Up { .. } | .Cancel => .Send(Msg.DragEnd)
+            _ => .Pass
+        }
+    })
+}
+
+fn fact(mut v: ui.View<Msg>, p: Palette, key: str, label: str, value: str) {
+    let dim = text_style(mut v, p.muted, 12.0)
+    let ink = text_style(mut v, p.ink, 13.0)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+        v.text("label", label, dim)
+        v.text_box("value", value, .Fill, .Hug, ink)
+    }
+}
+
+fn ratio(size: u64, packed: u64, lang: bloorar.i18n.Language) -> str {
+    if size == 0 || packed >= size { return "0%" }
+    let tenths = 1000 - (packed.to_f64() * 1000.0 / size.to_f64()).to_u64()
+    "${tenths / 10}${if lang is .Portuguese { "," } else { "." }}${tenths % 10}%"
+}
+
+fn details(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let edge = v.style(ui.Style { bg: .Some(p.border) })
+    v.rect("details-line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: edge })
+    let panel = v.style(ui.Style { pad: ui.Insets.all(16.0), clip_children: true })
+    v.col("details", ui.Box { w: .Fixed { pt: DETAILS_W - 1.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
+        let title = strong(mut v, p.ink, 14.0)
+        let inner = DETAILS_W - 33.0
+        let font = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+        let name = fit(mut v, file_name(s.path), inner, font)
+        v.text("name", name, title)
+        let dim = text_style(mut v, p.muted, 12.0)
+        let folder = fit(mut v, file_name(parent_path(s.path)), inner, ui.Font { size_pt: 12.0 })
+        v.text("folder", folder, dim)
+        line(mut v, "a", p)
+        fact(mut v, p, "size", tr(s, "Original size", "Tamanho original"), format_size(s.tree.size, s.lang))
+        fact(mut v, p, "packed", tr(s, "Compressed size", "Tamanho compactado"), format_size(s.tree.packed, s.lang))
+        fact(mut v, p, "ratio", tr(s, "Space saved", "Taxa de compressão"), ratio(s.tree.size, s.tree.packed, s.lang))
+        fact(mut v, p, "files", tr(s, "Files", "Arquivos"), "${s.tree.files}")
+        if s.selected is .Some(row) && row < s.rows.len() {
+            let item = s.tree.items[s.rows[row]]
+            line(mut v, "b", p)
+            let chosen = fit(mut v, item.name, inner, font)
+            v.text("chosen", chosen, title)
+            fact(mut v, p, "item-type", tr(s, "Type", "Tipo"), type_name(item, s.lang))
+            fact(mut v, p, "item-size", tr(s, "Size", "Tamanho"), "${format_size(item.size, s.lang)}  (${item.size} bytes)")
+            if item.time != 0 { fact(mut v, p, "item-date", tr(s, "Modified", "Modificado"), format_time(item.time, s.lang)) }
+        }
+    }
+}
+
+fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
+    if s.outcome.is_none() && s.picker_error.is_none() { return }
+    let title = tr(s, "Could not open the file dialog.", "Não foi possível abrir o seletor de arquivos.")
+    let detail = ""
+    let good = false
+    let can_open = false
+    if s.picker_error is .Some(.Native { code }) { detail = "Windows $code" }
+    if s.outcome is .Some(o) {
+        if o.issue is .Some(issue) {
+            title = match o.job {
+                .Opening => tr(s, "Could not open the archive", "Não foi possível abrir o arquivo")
+                .Creating => tr(s, "Could not create the ZIP", "Não foi possível criar o ZIP")
+                .Extracting => tr(s, "Could not extract", "Não foi possível extrair")
+                _ => tr(s, "Could not verify", "Não foi possível verificar")
+            }
+            detail = bloorar.i18n.problem(s.lang, issue)
+        } else if o.report is .Some(r) {
+            good = r.problems.is_empty()
+            can_open = good && o.job is .Creating
+            // Creation counts files; verify and extract count every entry, folders included.
+            let one = r.files == 1
+            let noun = if o.job is .Creating { if one { tr(s, "file", "arquivo") } else { tr(s, "files", "arquivos") } } else if one { tr(s, "entry", "entrada") } else { tr(s, "entries", "entradas") }
+            let count = "${r.files} $noun, ${format_size(r.bytes, s.lang)}"
+            if good {
+                title = match o.job {
+                    .Creating => tr(s, "ZIP created", "ZIP criado")
+                    .Extracting => tr(s, "Extraction finished", "Extração concluída")
+                    _ => tr(s, "Verified: no problems found", "Verificação concluída: nenhum problema")
+                }
+                detail = if o.job is .Extracting { "$count  →  ${s.dest_field.value}" } else { count }
+            } else {
+                title = match o.job {
+                    .Creating => tr(s, "ZIP not completed", "ZIP não concluído")
+                    .Extracting => tr(s, "Extraction incomplete", "Extração incompleta")
+                    _ => tr(s, "Verification found problems", "A verificação encontrou problemas")
+                }
+                detail = bloorar.i18n.problem(s.lang, r.problems[0])
+                if r.problems.len() > 1 { detail.push("  (+${r.problems.len() - 1})") }
+                if o.job is .Extracting && r.files > 0 {
+                    title.push(tr(s, " — files already extracted remain in the destination", " — os arquivos já extraídos permanecem no destino"))
+                }
+            }
+        }
+    }
+    let tone = if good { p.ok } else { p.danger }
+    let box = v.style(ui.Style { bg: .Some(p.window), pad: ui.Insets.xy(12.0, 6.0), clip_children: true })
+    line(mut v, "banner-line", p)
+    v.row("banner", ui.Box { w: .Fill, h: .Fixed { pt: BANNER_H - 1.0 }, gap: 12.0, align: .Center, style: box }) { mut v =>
+        glyph(mut v, "icon", if good { "checkmark.circle.fill" } else { "exclamationmark.triangle.fill" }, 24.0, 20.0, tone)
+        let head = strong(mut v, p.ink, 13.0)
+        let body = text_style(mut v, p.muted, 12.0)
+        let width = s.vw - (if can_open { 300.0 } else { 170.0 })
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            let shown = fit(mut v, title, width, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            v.text("title", shown, head)
+            if !detail.is_empty() { v.text_box("detail", detail, .Fill, .Hug, body) }
+        }
+        let main = primary(mut v, p)
+        let other = secondary(mut v, p)
+        if can_open { v.button_styled("open-new", tr(s, "Open ZIP", "Abrir ZIP"), main, .OpenCreated) }
+        v.button_styled("dismiss", tr(s, "Close", "Fechar"), other, .Dismiss)
+    }
+}
+
+fn status_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let box = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), clip_children: true })
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H }, gap: 16.0, align: .Center, style: box }) { mut v =>
+        let ink = text_style(mut v, p.muted, 12.0)
+        if s.path.is_empty() {
+            v.text("left", tr(s, "Ready", "Pronto"), ink)
+            return
+        }
+        let n = s.rows.len()
+        let items = if n == 1 { tr(s, "item", "item") } else { tr(s, "items", "itens") }
+        v.text("left", "$n $items", ink)
+        v.text("total", "${tr(s, "archive total", "total do arquivo")} ${format_size(s.tree.size, s.lang)}", ink)
+        if s.selected is .Some(row) && row < s.rows.len() {
+            let font = ui.Font { size_pt: 12.0 }
+            let name = fit(mut v, s.tree.items[s.rows[row]].name, s.vw - 360.0, font)
+            v.text("selected", name, ink)
+        }
+    }
+}
+
+fn entry(mut v: ui.View<Msg>, p: Palette, key: str, label: str, hint: str, enabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style { hover_bg: .Some(if enabled { p.hover } else { p.list }), radius: 5.0, border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.accent), pad: ui.Insets.xy(10.0, 0.0) })
+    let ink = text_style(mut v, if enabled { p.ink } else { p.muted }, 13.0)
+    let dim = text_style(mut v, p.muted, 12.0)
+    let g = v.open_row(key, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, style })
+    v.text("label", label, ink)
+    v.text("hint", hint, dim)
+    v.end(move g)
+    if enabled {
+        v.on_click(move msg)
+    }
+    v.describe_label(label)
+}
+
+fn menu_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let which = s.menu
+    let back = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("menu-layer", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        v.rect("away", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Menu { which })
+        v.key(.Escape, ui.Mods {}, .Menu { which })
+        let x: f32 = match which { .File => 6.0, .View => 84.0, _ => 162.0 }
+        v.col("menu-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: MENU_H })
+            v.row("menu-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed { pt: x }, .Fixed { pt: 1.0 })
+                let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.list), border: .Some(p.border), border_w: 1.0,
+                    radius: 8.0, pad: ui.Insets.all(5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.25 })
+                v.col("menu-panel", ui.Box { w: .Fixed { pt: 264.0 }, h: .Hug, gap: 1.0, style: panel }) { mut v =>
+                    menu_entries(mut v, s, p)
+                }
+            }
+        }
+    }
+}
+
+fn menu_entries(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let has_zip = !s.path.is_empty()
+    let idle = s.busy is .Idle
+    match s.menu {
+        .File => {
+            entry(mut v, p, "open", tr(s, "Open ZIP…", "Abrir ZIP…"), "Ctrl+O", idle, .Pick { picker: .Zip })
+            entry(mut v, p, "typed", tr(s, "Open by path…", "Abrir por caminho…"), "Ctrl+L", idle, .Show { dialog: .OpenPath })
+            entry(mut v, p, "new", tr(s, "New ZIP…", "Novo ZIP…"), "Ctrl+N", idle, .Show { dialog: .New })
+            line(mut v, "a", p)
+            entry(mut v, p, "extract", tr(s, "Extract all…", "Extrair tudo…"), "Ctrl+E", idle && has_zip, .Show { dialog: .Extract })
+            entry(mut v, p, "verify", tr(s, "Verify archive", "Verificar arquivo"), "Ctrl+T", idle && has_zip, .Verify)
+            line(mut v, "b", p)
+            entry(mut v, p, "quit", tr(s, "Exit", "Sair"), "Alt+F4", true, .Quit)
+        }
+        .View => {
+            let on = "✓"
+            entry(mut v, p, "details", tr(s, "Details panel", "Painel de detalhes"), if s.details { on } else { "" }, true, .ToggleDetails)
+            line(mut v, "a", p)
+            entry(mut v, p, "auto", tr(s, "Theme: follow Windows", "Tema: seguir o Windows"), if s.theme is .Auto { on } else { "" }, true, .SetTheme { theme: .Auto })
+            entry(mut v, p, "light", tr(s, "Theme: light", "Tema: claro"), if s.theme is .Light { on } else { "" }, true, .SetTheme { theme: .Light })
+            entry(mut v, p, "dark", tr(s, "Theme: dark", "Tema: escuro"), if s.theme is .Dark { on } else { "" }, true, .SetTheme { theme: .Dark })
+            line(mut v, "b", p)
+            entry(mut v, p, "english", "English (US)", if s.lang is .English { on } else { "" }, true, .SetLanguage { lang: .English })
+            entry(mut v, p, "portuguese", "Português (Brasil)", if s.lang is .Portuguese { on } else { "" }, true, .SetLanguage { lang: .Portuguese })
+        }
+        _ => entry(mut v, p, "about", tr(s, "About BlooRAR", "Sobre o BlooRAR"), "", true, .Show { dialog: .About })
+    }
+}
+
+/// A centred modal card. Clicks outside it are swallowed, so nothing behind can start a second job.
+fn modal(mut v: ui.View<Msg>, p: Palette, body: |mut ui.View<Msg>| -> ()) {
+    let back = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
+    v.stack("modal", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+            let card = v.style(ui.Style { overlay: true, bg: .Some(p.window), border: .Some(p.border), border_w: 1.0, radius: 10.0,
+                pad: ui.Insets.all(20.0), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.3 })
+            v.col("panel", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 10.0, style: card }) { mut v => body(mut v) }
+            v.describe_dialog()
+        }
+    }
+}
+
+/// A labelled path field; Enter runs the dialog's main action.
+fn path_input(mut v: ui.View<Msg>, p: Palette, key: str, label: str, field: ui.TextField, move submit: Msg, send: |move ui.FieldChange| -> Msg) {
+    let dim = text_style(mut v, p.muted, 12.0)
+    v.text("$key-label", label, dim)
+    // No explicit color: the placeholder then uses the muted theme ink.
+    let style = v.style(ui.Style { bg: .Some(p.list), border: .Some(p.field_edge), pressed_border: .Some(p.accent), border_w: 1.0, radius: 6.0 })
+    v.text_field(key, label, field, ui.FieldSpec { style }, send)
+    v.on_key(.Enter, ui.Mods {}, move submit)
+}
+
+fn dialog_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
+    modal(mut v, p) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Show { dialog: .None })
+        let title = strong(mut v, p.ink, 17.0)
+        let note = text_style(mut v, p.muted, 12.0)
+        let main = primary(mut v, p)
+        let other = secondary(mut v, p)
+        let cancel = tr(s, "Cancel", "Cancelar")
+        match s.dialog {
+            .OpenPath => {
+                v.text("title", tr(s, "Open by path", "Abrir por caminho"), title)
+                path_input(mut v, p, "zip", tr(s, "ZIP file", "Arquivo ZIP"), s.zip_field, .OpenTyped, { move change => Msg.ZipField { change: move change } })
+                v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                    v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .Zip })
+                    v.button_styled("cancel", cancel, other, .Show { dialog: .None })
+                    v.button_styled("ok", tr(s, "Open", "Abrir"), main, .OpenTyped)
+                }
+            }
+            .New => {
+                v.text("title", tr(s, "New ZIP", "Novo ZIP"), title)
+                path_input(mut v, p, "source", tr(s, "File or folder to compress", "Arquivo ou pasta a compactar"), s.source_field, .StartCreate,
+                    { move change => Msg.SourceField { change: move change } })
+                v.row("sources", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.button_styled("file", tr(s, "Choose file…", "Escolher arquivo…"), other, .Pick { picker: .SourceFile })
+                    v.button_styled("folder", tr(s, "Choose folder…", "Escolher pasta…"), other, .Pick { picker: .SourceFolder })
+                }
+                path_input(mut v, p, "output", tr(s, "Save the ZIP as", "Salvar o ZIP como"), s.output_field, .StartCreate,
+                    { move change => Msg.OutputField { change: move change } })
+                v.text_box("note", tr(s, "One source at a time. An existing ZIP is never replaced.",
+                    "Uma origem por vez. Um ZIP existente nunca é substituído."), .Fill, .Hug, note)
+                v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                    v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .SaveZip })
+                    v.button_styled("cancel", cancel, other, .Show { dialog: .None })
+                    v.button_styled("ok", tr(s, "Create ZIP", "Criar ZIP"), main, .StartCreate)
+                }
+            }
+            .Extract => {
+                v.text("title", tr(s, "Extract all", "Extrair tudo"), title)
+                path_input(mut v, p, "dest", tr(s, "Destination folder", "Pasta de destino"), s.dest_field, .StartExtract,
+                    { move change => Msg.DestField { change: move change } })
+                v.text_box("note", bloorar.i18n.extraction_note(s.lang), .Fill, .Hug, note)
+                v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                    v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .Destination })
+                    v.button_styled("cancel", cancel, other, .Show { dialog: .None })
+                    v.button_styled("ok", tr(s, "Extract", "Extrair"), main, .StartExtract)
+                }
+            }
+            _ => {
+                if s.art is .Some(a) { v.image("logo", ui.Size { w: 64.0, h: 64.0 }, a.logo) }
+                v.text("title", "BlooRAR 0.0.1", title)
+                let body = text_style(mut v, p.ink, 13.0)
+                v.text_box("what", tr(s, "A ZIP manager written in Blood. MIT License.", "Gerenciador de ZIP escrito em Blood. Licença MIT."), .Fill, .Hug, body)
+                v.text_box("limits", tr(s,
+                    "Not available yet: viewing or deleting items inside a ZIP, extracting only some items, RAR, 7z and encrypted archives.",
+                    "Ainda não disponível: visualizar ou excluir itens do ZIP, extrair somente alguns itens, RAR, 7z e arquivos criptografados."),
+                    .Fill, .Hug, note)
+                v.text_box("volume", bloorar.i18n.volume_policy(s.lang), .Fill, .Hug, note)
+                v.row("actions", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                    v.button_styled("ok", tr(s, "Close", "Fechar"), main, .Show { dialog: .None })
+                }
+            }
+        }
+    }
+}
+
+fn progress_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
+    modal(mut v, p) { mut v =>
+        let title = strong(mut v, p.ink, 16.0)
+        let note = text_style(mut v, p.muted, 13.0)
+        let heading = if s.cancelling { tr(s, "Cancelling…", "Cancelando…") }
+            else { match s.busy {
+                .Creating => tr(s, "Creating the ZIP…", "Criando o ZIP…")
+                .Extracting => tr(s, "Extracting…", "Extraindo…")
+                _ => tr(s, "Verifying…", "Verificando…")
+            } }
+        v.text("title", heading, title)
+        let share = if s.total == 0 { 0.0 } else { std.num.clamp(s.done.to_f64() / s.total.to_f64(), 0.0, 1.0).to_f32() }
+        let track = v.style(ui.Style { bg: .Some(p.hover), radius: 4.0, clip_children: true })
+        let fill = v.style(ui.Style { bg: .Some(p.fill), radius: 4.0 })
+        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, style: track }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed { pt: 478.0 * share }, h: .Fixed { pt: 8.0 }, style: fill })
+        }
+        v.describe_range(share * 100.0, 0.0, 100.0)
+        let amount = if s.total == 0 { tr(s, "Preparing…", "Preparando…") }
+            else { "${format_size(s.done, s.lang)} ${tr(s, "of", "de")} ${format_size(s.total, s.lang)}" }
+        v.text("amount", amount, note)
+        v.row("actions", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            if !s.cancelling {
+                let other = secondary(mut v, p)
+                v.button_styled("cancel", tr(s, "Cancel", "Cancelar"), other, .Cancel)
+                v.key(.Escape, ui.Mods {}, .Cancel)
+            }
+        }
+    }
+}

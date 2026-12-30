@@ -1,0 +1,181 @@
+/// Creates ZIP archives. Files are cut into chunks that workers read and compress on their own;
+/// this thread only writes, in order, so memory stays bounded whatever the file sizes.
+namespace bloorar.services
+
+/// Input bytes per DEFLATE chunk. Smaller loses matches at chunk edges, larger holds more memory.
+const CHUNK: u64 = 1_048_576
+/// Chunks in flight per worker thread.
+const AHEAD: u64 = 4
+/// Small files share a batch up to this many.
+const BATCH_FILES: u64 = 4_096
+const FLUSH: u64 = 1_048_576
+
+pub struct Options {
+    /// 1 (fast) to 9 (small); 0 stores.
+    pub level: u8 = 6
+    pub overwrite: Overwrite = .Refuse
+}
+
+priv struct Source { path: str, name: str, size: u64, unix_time: i64, is_dir: bool }
+
+@derive(Copy)
+priv struct Chunk { source: u64, at: u64, len: u64 }
+
+priv struct Packed { bytes: Vec<u8>, crc: u32 }
+
+/// Packs `inputs` (files or folders) into a new archive at `out`. Any unreadable input fails the
+/// whole job: an archive that silently lacks files is worse than none.
+pub fn create(out: str, inputs: [str], opts: Options, p: Progress) -> Report
+    needs { std.sys.Fs, std.tasks.Tasks, WinPublish } fails { bloorar.engine.Problem }
+{
+    let report = Report {}
+    let sources = gather(inputs, mut report)?
+    for s in sources { let _ = p.total.fetch_add(s.size, .Relaxed) }
+    let file = open_output(out, opts.overwrite) catch { e => fail io(e) }
+    try {
+        write_archive(file.fd, out, sources, opts.level, p)?
+        check_stop(p)?
+    } catch {
+        e => { file.discard() catch { cleanup => fail io(cleanup) }; fail e }
+    }
+    file.finish() catch { e => fail io(e) }
+    for s in sources { if !s.is_dir { report.files += 1; report.bytes += s.size } }
+    report
+}
+
+priv fn gather(inputs: [str], mut report: Report) -> Vec<Source> needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let out: Vec<Source> = []
+    for raw in inputs {
+        let input = std.path.normalize_in(std.path.host_flavor(), raw)
+        let full = std.sys.Fs.resolve(input) catch { e => fail io(e) }
+        let base = std.path.file_name_in(.Posix, full.replace("\\", "/")) ?? ""
+        let before = out.len()
+        add(input, base, mut out, mut report)?
+        if out.len() == before || !out[out.len() - 1].is_dir { continue }
+        let walk = std.fs_ops.walk_dir_report(input) catch { e => fail io(e) }
+        if walk.skipped.len() > 0 { fail .Io { path: walk.skipped[0].clone(), kind: .Denied } }
+        for w in walk.entries {
+            let rel = std.path.relative_in(.Posix, input.replace("\\", "/"), w.path.replace("\\", "/"))
+            add(w.path, if base.is_empty() { rel } else { "$base/$rel" }, mut out, mut report)?
+        }
+    }
+    out
+}
+
+priv fn add(path: str, name: str, mut out: Vec<Source>, mut report: Report) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let st = std.sys.Fs.lstat(path) catch { e => fail io(e) }
+    let _ = bloorar.engine.safe_path(name) catch { why => fail .Name { name: name.clone(), why } }
+    if name.len() > 65_000 { fail .Name { name: name.clone(), why: .TooLong } }
+    let unix_time = st.modified.ns / 1_000_000_000
+    match st.kind {
+        .File => out.push(Source { path: path.clone(), name: name.clone(), size: st.len, unix_time, is_dir: false })
+        .Dir => out.push(Source { path: path.clone(), name: "$name/", size: 0, unix_time, is_dir: true })
+        // Links and devices are never followed: they can point outside the chosen folder.
+        _ => { report.skipped += 1; report.problems.push(.Link { name: name.clone() }) }
+    }
+}
+
+/// Buffered writer that knows its file offset.
+priv struct Sink { buffer: Vec<u8> = [], at: u64 = 0 }
+
+priv fn Sink.offset(s: Sink) -> u64 { s.at + s.buffer.len() }
+
+priv fn Sink.flush(mut s: Sink, fd: std.os.Fd, path: str) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let _ = std.sys.Fs.write_at(fd, s.at, s.buffer) catch { std.sys.IoError { kind, .. } => fail .Io { path: path.clone(), kind } }
+    s.at += s.buffer.len()
+    s.buffer.clear()
+}
+
+priv fn write_archive(fd: std.os.Fd, out: str, sources: Vec<Source>, level: u8, p: Progress) needs { std.sys.Fs, std.tasks.Tasks } fails { bloorar.engine.Problem } {
+    let sink = Sink {}
+    let records = Vec.with_capacity<bloorar.engine.Record>(sources.len())
+    let batch: Vec<Chunk> = []
+    let limit = std.num.min(std.tasks.Tasks.width(), 8) * AHEAD * CHUNK
+    let source: u64 = 0
+    let at: u64 = 0
+    while source < sources.len() {
+        check_stop(p)?
+        batch.clear()
+        let bytes: u64 = 0
+        while source < sources.len() && bytes < limit && batch.len() < BATCH_FILES {
+            let left = sources[source].size - at
+            let len = if left < CHUNK { left } else { CHUNK }
+            batch.push(Chunk { source, at, len })
+            bytes += len
+            at += len
+            if at == sources[source].size { source += 1; at = 0 }
+        }
+        let packed = std.tasks.par_map_dynamic(batch, 1) { c => try squeeze(sources[c.source], c, level, p) }
+        let i: u64 = 0
+        for r in move packed {
+            let c = batch[i]
+            i += 1
+            match move r {
+                .Ok(x) => place(sources[c.source], c, move x, level, fd, out, mut sink, mut records)?
+                .Err(e) => fail e
+            }
+        }
+    }
+    let dir_at = sink.offset()
+    for r in records {
+        bloorar.engine.push_central(mut sink.buffer, r)
+        if sink.buffer.len() >= FLUSH { sink.flush(fd, out)? }
+    }
+    bloorar.engine.push_end(mut sink.buffer, bloorar.engine.Directory { at: dir_at, len: sink.offset() - dir_at, count: records.len() })
+    sink.flush(fd, out)?
+}
+
+/// Reads and compresses one chunk. Every chunk but a file's last is left open for the next.
+priv fn squeeze(s: Source, c: Chunk, level: u8, p: Progress) -> Packed needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    if c.len == 0 { return Packed { bytes: [], crc: 0 } }
+    check_stop(p)?
+    let fd = std.sys.Fs.open(s.path, .Read) catch { e => fail io(e) }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let last = c.at + c.len == s.size
+    let raw = std.sys.Fs.read_exact_at(fd, c.at, c.len) catch {
+        std.sys.IoError { kind: .UnexpectedEof, .. } => fail .Changed { path: s.path.clone() }
+        std.sys.IoError { kind, .. } => fail .Io { path: s.path.clone(), kind }
+    }
+    if last && (std.sys.Fs.size(fd) catch { e => fail io(e) }) != s.size { fail .Changed { path: s.path.clone() } }
+    let crc = std.hash.crc32(raw)
+    let _ = p.done.fetch_add(c.len, .Relaxed)
+    if level == 0 { return Packed { bytes: move raw, crc } }
+    let bytes = Vec.with_capacity<u8>(raw.len() / 2)
+    std.compress.deflate.deflate_level_into(raw, level, mut bytes)
+    if !last {
+        let scratch = bloorar.engine.JoinScratch.new()
+        // Only a std encoder bug could make this fail; refuse to write a bad archive.
+        bloorar.engine.make_joinable(mut bytes, mut scratch) catch { _ => fail .Damaged { name: s.name.clone() } }
+    }
+    Packed { bytes, crc }
+}
+
+/// Appends one compressed chunk, with its file's header before the first chunk. The header is
+/// rewritten with the real sizes after the last.
+priv fn place(s: Source, c: Chunk, move x: Packed, level: u8, fd: std.os.Fd, out: str, mut sink: Sink, mut records: Vec<bloorar.engine.Record>)
+    needs { std.sys.Fs } fails { bloorar.engine.Problem }
+{
+    if c.at == 0 {
+        let method = if level == 0 || s.size == 0 { bloorar.engine.METHOD_STORED } else { bloorar.engine.METHOD_DEFLATE }
+        let record = bloorar.engine.Record {
+            name: s.name.clone(), method, header_at: sink.offset(), unix_time: s.unix_time, wide: s.size >= bloorar.engine.WIDE_FROM
+        }
+        if c.len == s.size { record.crc = x.crc; record.packed = x.bytes.len(); record.size = s.size }
+        bloorar.engine.push_local(mut sink.buffer, record)
+        records.push(move record)
+    }
+    let k = records.len() - 1
+    if c.len != s.size {
+        records[k].crc = bloorar.engine.crc32_join(records[k].crc, x.crc, c.len)
+        records[k].packed += x.bytes.len()
+        records[k].size += c.len
+    }
+    sink.buffer.push_bytes(x.bytes)
+    if sink.buffer.len() >= FLUSH { sink.flush(fd, out)? }
+    if c.at + c.len == s.size && c.len != s.size {
+        sink.flush(fd, out)?
+        let header: Vec<u8> = []
+        bloorar.engine.push_local(mut header, records[k])
+        let _ = std.sys.Fs.write_at(fd, records[k].header_at, header) catch { e => fail io(e) }
+    }
+}

@@ -1,0 +1,30 @@
+namespace bloorar.research
+
+test "official codec feasibility" {
+    let content = b"BlooRAR format feasibility test: crimson and graphite"
+    let expected: Vec<u8> = []
+    expected.push_bytes(content)
+    let gzip = std.compress.gzip.compress(content)
+    let zstd = std.compress.zstd.compress(content)
+    let lz4_frame = lz4.compress_frame(content)
+    let xz_stream = xz.compress(content)
+    assert std.compress.gzip.decompress(gzip, content.len())?.eq(expected)
+    assert std.compress.zstd.decompress(zstd, content.len())?.eq(expected)
+    assert lz4.decompress_frame(lz4_frame, content.len())?.eq(expected)
+    assert xz.decompress(xz_stream, content.len())?.eq(expected)
+
+    let archive: Vec<u8> = []
+    let writer = tar.Writer.new()
+    writer.write_entry(tar.Header.file("sample.txt", content.len()), content, mut archive)?
+    writer.finish(mut archive)?
+    let reader = tar.Reader.new()
+    reader.push(archive)
+    reader.finish()
+    assert reader.next()? is .Entry { .. }
+    match reader.next()? {
+        .Data { at, len } => assert reader.buffer()[at..at + len].eq(content)
+        _ => assert false
+    }
+    assert reader.next()? is .EntryEnd
+    reader.expect_end()?
+}

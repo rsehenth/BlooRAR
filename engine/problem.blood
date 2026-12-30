@@ -1,0 +1,23 @@
+/// Everything that can go wrong with an archive job, as data. Interfaces turn it into text.
+namespace bloorar.engine
+
+@derive(Eq, Show)
+pub enum Problem {
+    Io { path: str, kind: std.sys.IoKind }
+    WindowsOutput { path: str, code: u32 }
+    ExtractionUnavailable
+    DestinationVolume { path: str }
+    Archive { path: str, error: Error }
+    /// The file is an archive of a kind BlooRAR cannot open yet.
+    NotSupported { path: str, kind: Kind }
+    Method { name: str, method: u16 }
+    Encrypted { name: str }
+    Name { name: str, why: UnsafeName }
+    Duplicate { name: str }
+    /// A link stands where a folder should be, or the entry itself is a link.
+    Link { name: str }
+    Damaged { name: str }
+    /// An input file changed size while it was being read.
+    Changed { path: str }
+    Cancelled
+}

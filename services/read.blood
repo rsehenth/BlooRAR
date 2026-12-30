@@ -1,0 +1,182 @@
+/// Lists, verifies and extracts ZIP archives. Payloads stream through fixed-size buffers, one
+/// entry per worker.
+namespace bloorar.services
+
+/// Compressed bytes read, and decoded bytes held, at a time by one worker.
+const STEP: u64 = 262_144
+/// Maximum central directory bytes held in memory.
+const DIRECTORY_MAX: u64 = 67_108_864
+
+pub struct Listing {
+    pub path: str
+    pub len: u64
+    pub entries: Vec<bloorar.engine.Entry>
+}
+
+pub fn Listing.total(l: Listing) -> u64 {
+    let n: u64 = 0
+    for e in l.entries { n += e.size }
+    n
+}
+
+/// Reads the table of contents. No payload is decoded.
+pub fn list(path: str, limits: bloorar.engine.Limits) -> Listing needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let fd = std.sys.Fs.open(path, .Read) catch { e => fail io(e) }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let len = std.sys.Fs.size(fd) catch { e => fail io(e) }
+    let head = read_at(fd, path, 0, if len < 262 { len } else { 262 })?
+    let kind = bloorar.engine.kind_of(head)
+    let tail_len = if len < bloorar.engine.TAIL_MAX { len } else { bloorar.engine.TAIL_MAX }
+    let tail = read_at(fd, path, len - tail_len, tail_len)?
+    let located = bloorar.engine.locate(tail, len - tail_len) catch {
+        // A self-extracting ZIP starts with a program, so only a failed search blames the format.
+        bloorar.engine.Error.NotZip => {
+            if kind is .Zip | .Unknown { fail .Archive { path: path.clone(), error: .NotZip } }
+            fail .NotSupported { path: path.clone(), kind }
+        }
+        e => fail .Archive { path: path.clone(), error: e }
+    }
+    let dir = match located {
+        .Found(d) => d
+        .Zip64 { at } => {
+            if at > len || len - at < bloorar.engine.ZIP64_END_LEN { fail .Archive { path: path.clone(), error: .Malformed { what: "ZIP64 locator" } } }
+            let record = read_at(fd, path, at, bloorar.engine.ZIP64_END_LEN)?
+            bloorar.engine.read_zip64_end(record, at) catch { e => fail .Archive { path: path.clone(), error: e } }
+        }
+    }
+    if dir.len > DIRECTORY_MAX { fail .Archive { path: path.clone(), error: .TooManyEntries { count: dir.count } } }
+    let bytes = read_at(fd, path, dir.at, dir.len)?
+    let entries = bloorar.engine.read_directory(bytes, dir, limits) catch { e => fail .Archive { path: path.clone(), error: e } }
+    Listing { path: path.clone(), len, entries }
+}
+
+priv fn read_at(fd: std.os.Fd, path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    std.sys.Fs.read_exact_at(fd, at, len) catch { std.sys.IoError { kind, .. } => fail .Io { path: path.clone(), kind } }
+}
+
+@derive(Copy)
+priv enum Outcome { Done { bytes: u64 }, Skipped, DirectoryReady }
+
+/// Decodes every entry and checks its size and CRC-32 without writing anything.
+pub fn verify(l: Listing, p: Progress) -> Report needs { std.sys.Fs, std.tasks.Tasks } {
+    p.total.store(l.total(), .Relaxed)
+    let order = Vec.with_capacity<u64>(l.entries.len())
+    for i in 0..l.entries.len() { order.push(i) }
+    let results = std.tasks.par_map_dynamic(order, 1) { i => try verify_one(l, l.entries[i], p) }
+    collect(move results)
+}
+
+priv fn verify_one(l: Listing, e: bloorar.engine.Entry, p: Progress) -> Outcome needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    decode(l, e, p, { _ => () })?
+    .Done { bytes: e.size }
+}
+
+priv fn collect(move results: Vec<Result<Outcome, bloorar.engine.Problem>>) -> Report {
+    let report = Report {}
+    let cancelled = false
+    for r in move results {
+        match move r {
+            .Ok(.Done { bytes }) => { report.files += 1; report.bytes += bytes }
+            .Ok(.DirectoryReady) => {}
+            .Ok(.Skipped) => report.skipped += 1
+            .Err(.Cancelled) => cancelled = true
+            .Err(e) => report.problems.push(move e)
+        }
+    }
+    if cancelled { report.problems.push(.Cancelled) }
+    report
+}
+
+/// Streams one entry's contents to `sink`, then checks size and CRC-32. `sink` has seen the bytes
+/// by the time a bad checksum fails, so callers must be able to throw them away.
+priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> () from { sink } fails E)
+    needs { std.sys.Fs } fails { bloorar.engine.Problem, E }
+{
+    check_stop(p)?
+    if e.is_encrypted() { fail bloorar.engine.Problem.Encrypted { name: e.name.clone() } }
+    if e.method != bloorar.engine.METHOD_STORED && e.method != bloorar.engine.METHOD_DEFLATE {
+        fail bloorar.engine.Problem.Method { name: e.name.clone(), method: e.method }
+    }
+    // Compression hints (bits 1–2) are meaningful only for DEFLATE.
+    let supported: u16 = if e.method == bloorar.engine.METHOD_DEFLATE { 0x80e } else { 0x808 }
+    if e.flags & ~supported != 0 {
+        fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: .Malformed { what: "unsupported general-purpose entry flags" } }
+    }
+    let fd = std.sys.Fs.open(l.path, .Read) catch { x => fail io(x) }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let head = read_at(fd, l.path, e.header_at, bloorar.engine.LOCAL_LEN + e.raw_name.len())?
+    let local = bloorar.engine.payload_at(head, e) catch { x => fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: x } }
+    let at = local.at
+    let extra_at = e.header_at + head.len()
+    let extra = read_at(fd, l.path, extra_at, at - extra_at)?
+    bloorar.engine.validate_local_extra(extra, local, e) catch { x => fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: x } }
+    let end = at + e.packed
+    if e.has_descriptor() {
+        let desc = read_at(fd, l.path, end, std.num.min<u64>(24, e.end_limit - end))?
+        bloorar.engine.validate_descriptor(desc, local, e) catch { x => fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: x } }
+    }
+    if end > l.len { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+    let input = std.bytes.Bytes.with_capacity(if e.packed < STEP { e.packed } else { STEP })
+
+    if e.method == bloorar.engine.METHOD_STORED {
+        let crc: u32 = 0
+        while at < end {
+            check_stop(p)?
+            input.clear()
+            fill(fd, l, e, at, end, mut input)?
+            crc = std.hash.crc32_from(crc, input)
+            sink(input.view_of())?
+            at += input.len()
+            let _ = p.done.fetch_add(input.len(), .Relaxed)
+        }
+        if crc != e.crc { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+        return
+    }
+
+    // std's streaming DEFLATE decoder reads gzip. A ZIP entry holds the same data and the same
+    // CRC-32 and length, so a gzip header before it and trailer after it make a valid stream.
+    let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: e.size })
+    let out = Vec.with_capacity<u8>(STEP)
+    let written: u64 = 0
+    input.push_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
+    let sent_trailer = false
+    loop {
+        check_stop(p)?
+        if at < end {
+            let before = input.len()
+            fill(fd, l, e, at, end, mut input)?
+            at += input.len() - before
+        }
+        if at == end && !sent_trailer {
+            input.push_u32_le(e.crc)
+            input.push_u32_le(e.size.to_u32())
+            sent_trailer = true
+        }
+        let feed = true
+        loop {
+            out.clear()
+            let chunk: [u8] = if feed { input.view_of() } else { b"" }
+            let (_, n) = d.push_bounded(chunk, STEP, mut out) catch { _ => fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+            feed = false
+            if n == 0 { break }
+            if n > e.size - written { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+            sink(out)?
+            written += n
+            let _ = p.done.fetch_add(n, .Relaxed)
+            check_stop(p)?
+        }
+        input.clear()
+        if sent_trailer { break }
+    }
+    out.clear()
+    let _ = d.finish(mut out) catch { _ => fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+    if out.len() > e.size - written { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+    if out.len() > 0 { sink(out)?; written += out.len() }
+    if written != e.size || d.members() != 1 { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+}
+
+priv fn fill(fd: std.os.Fd, l: Listing, e: bloorar.engine.Entry, at: u64, end: u64, mut input: std.bytes.Bytes) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let want = if end - at < STEP { end - at } else { STEP }
+    let got = std.sys.Fs.read_at(fd, at, want, mut input) catch { std.sys.IoError { kind, .. } => fail .Io { path: l.path.clone(), kind } }
+    if got == 0 { fail .Damaged { name: e.name.clone() } }
+}

@@ -1,0 +1,210 @@
+/// Joins separately compressed DEFLATE streams into one, so chunks of a large file can be
+/// compressed in parallel with bounded memory. `std.compress.deflate` only writes complete
+/// streams: this walks one to find its last block, clears that block's "final" bit, and adds an
+/// empty stored block so the next stream starts on a byte boundary.
+namespace bloorar.engine
+
+pub struct BadStream {}
+
+/// Reusable Huffman tables for [[make_joinable]].
+pub struct JoinScratch { lit: Vec<u16> = [], dist: Vec<u16> = [] }
+
+pub fn JoinScratch.new() -> JoinScratch { JoinScratch {} }
+
+// Table entry: bits 0..5 = bits to skip (code + extra), then the kind. 0 = no such code.
+const LITERAL: u16 = 32
+const MATCH: u16 = 64
+const END: u16 = 128
+
+/// Fills `table` for a canonical code and answers its index width.
+priv fn build(lengths: [u8], literals: bool, mut table: Vec<u16>) -> u64 fails { BadStream } {
+    let counts = [0u32; 16]
+    let width: u64 = 1
+    for n in lengths {
+        if n > 15 { fail BadStream {} }
+        counts[n.to_u64()] += 1
+        if n.to_u64() > width { width = n.to_u64() }
+    }
+    counts[0] = 0
+    let next = [0u32; 16]
+    for n in 1..16u64 { next[n] = (next[n - 1] + counts[n - 1]) << 1 }
+    let size = 1u64 << width
+    table.clear()
+    for _ in 0..size { table.push(0) }
+    for s in 0..lengths.len() {
+        let n = lengths[s].to_u64()
+        if n == 0 { continue }
+        let code = next[n]
+        next[n] += 1
+        if code.to_u64() >> n != 0 { fail BadStream {} }
+        let entry: u16 = if !literals {
+            if s > 29 { 0 } else { MATCH | (n + std.compress.deflate.DIST_EXTRA[s].to_u64()).to_u16() }
+        } else if s < 256 { LITERAL | n.to_u16() }
+        else if s == 256 { END | n.to_u16() }
+        else if s > 285 { 0 }
+        else { MATCH | (n + std.compress.deflate.LENGTH_EXTRA[s - 257].to_u64()).to_u16() }
+        let i = std.compress.deflate.reverse_bits(code, n).to_u64()
+        while i < size { table[i] = entry; i += 1u64 << n }
+    }
+    width
+}
+
+/// The 57 or more bits at bit offset `at`. Callers keep 8 spare bytes after the stream.
+@inline
+priv fn peek(d: [u8], at: u64) -> u64 { std.bytes.load_u64_le(d, at >> 3) >> (at & 7) }
+
+/// Edits a complete raw DEFLATE stream so that another raw DEFLATE stream can follow it.
+pub fn make_joinable(mut stream: Vec<u8>, mut scratch: JoinScratch) fails { BadStream } {
+    let end = stream.len() * 8
+    for _ in 0..16 { stream.push(0) }
+    let at: u64 = 0
+    let last_block: u64 = 0
+    let done = false
+    while !done {
+        if at + 3 > end { fail BadStream {} }
+        last_block = at
+        let head = peek(stream, at)
+        done = head & 1 == 1
+        at += 3
+        match (head >> 1) & 3 {
+            0 => {
+                at = (at + 7) & ~7u64
+                if at + 32 > end { fail BadStream {} }
+                at += 32 + (peek(stream, at) & 0xffff) * 8
+                if at > end { fail BadStream {} }
+            }
+            1 => {
+                let lens = [8u8; 288]
+                for i in 144..256u64 { lens[i] = 9 }
+                for i in 256..280u64 { lens[i] = 7 }
+                let lw = build(lens, true, mut scratch.lit)?
+                let dw = build([5u8; 32], false, mut scratch.dist)?
+                at = skip_symbols(stream, at, end, scratch.lit, lw, scratch.dist, dw)?
+            }
+            2 => {
+                let (next, lw, dw) = read_tables(stream, at, end, mut scratch)?
+                at = skip_symbols(stream, next, end, scratch.lit, lw, scratch.dist, dw)?
+            }
+            _ => fail BadStream {}
+        }
+    }
+    let byte = last_block >> 3
+    stream[byte] = stream[byte] & ~(1u8 << (last_block & 7).to_u8())
+    // Three zero bits start a non-final stored block; padding, then a zero length.
+    stream.truncate((at + 3 + 7) >> 3)
+    stream.push_u32_le(0xffff_0000)
+}
+
+priv fn read_tables(d: [u8], from: u64, end: u64, mut scratch: JoinScratch) -> (u64, u64, u64) fails { BadStream } {
+    let at = from
+    let head = peek(d, at)
+    let hlit = (head & 31) + 257
+    let hdist = ((head >> 5) & 31) + 1
+    let hclen = ((head >> 10) & 15) + 4
+    at += 14
+    let cl = [0u8; 19]
+    for i in 0..hclen {
+        cl[std.compress.deflate.CL_ORDER[i].to_u64()] = (peek(d, at) & 7).to_u8()
+        at += 3
+    }
+    // The code-length alphabet has no extra bits in `build`; symbols are recovered from order.
+    let cl_table: Vec<u16> = []
+    let width = build_plain(cl, mut cl_table)?
+    let lens = [0u8; 320]
+    let n: u64 = 0
+    while n < hlit + hdist {
+        if at > end { fail BadStream {} }
+        let bits = peek(d, at)
+        let e = cl_table[bits & ((1u64 << width) - 1)]
+        if e == 0 { fail BadStream {} }
+        let used = (e & 31).to_u64()
+        let sym = (e >> 5).to_u64()
+        let rest = bits >> used
+        at += used
+        if sym < 16 { lens[n] = sym.to_u8(); n += 1; continue }
+        let (value, count, extra): (u8, u64, u64) = if sym == 16 {
+            if n == 0 { fail BadStream {} }
+            (lens[n - 1], 3 + (rest & 3), 2)
+        } else if sym == 17 { (0, 3 + (rest & 7), 3) }
+        else { (0, 11 + (rest & 127), 7) }
+        at += extra
+        if n + count > hlit + hdist { fail BadStream {} }
+        for i in n..n + count { lens[i] = value }
+        n += count
+    }
+    let lw = build(lens[0..hlit], true, mut scratch.lit)?
+    let dw = build(lens[hlit..hlit + hdist], false, mut scratch.dist)?
+    (at, lw, dw)
+}
+
+/// Like [[build]], but an entry holds `symbol << 5 | code length`.
+priv fn build_plain(lengths: [u8], mut table: Vec<u16>) -> u64 fails { BadStream } {
+    let code: u64 = 0
+    table.clear()
+    for _ in 0..128 { table.push(0) }
+    for n in 1..8u64 {
+        code <<= 1
+        for s in 0..lengths.len() {
+            if lengths[s].to_u64() != n { continue }
+            if code >> n != 0 { fail BadStream {} }
+            let i = std.compress.deflate.reverse_bits(code.to_u32(), n).to_u64()
+            while i < 128 { table[i] = (s << 5 | n).to_u16(); i += 1u64 << n }
+            code += 1
+        }
+    }
+    7
+}
+
+/// Bit offset after the block's end symbol.
+priv fn skip_symbols(d: [u8], from: u64, end: u64, lit: [u16], lw: u64, dist: [u16], dw: u64) -> u64 fails { BadStream } {
+    let lm = (1u64 << lw) - 1
+    let dm = (1u64 << dw) - 1
+    let at = from
+    while at < end {
+        let bits = peek(d, at)
+        let e = lit[bits & lm]
+        // Up to three literals fit in one load (3 * 15 bits).
+        if e & LITERAL != 0 {
+            let used = (e & 31).to_u64()
+            let e2 = lit[(bits >> used) & lm]
+            if e2 & LITERAL != 0 {
+                used += (e2 & 31).to_u64()
+                let e3 = lit[(bits >> used) & lm]
+                if e3 & LITERAL != 0 { used += (e3 & 31).to_u64() }
+            }
+            at += used
+            continue
+        }
+        let used = (e & 31).to_u64()
+        if e & END != 0 { return if at + used <= end { at + used } else { fail BadStream {} } }
+        if e == 0 { fail BadStream {} }
+        let de = dist[(bits >> used) & dm]
+        if de == 0 { fail BadStream {} }
+        at += used + (de & 31).to_u64()
+    }
+    fail BadStream {}
+}
+
+/// CRC-32 of `a` followed by `b`, from their separate CRCs and the length of `b`.
+pub fn crc32_join(a: u32, b: u32, b_len: u64) -> u32 {
+    let shift: u32 = 1u32 << 31 // x^0
+    let square: u32 = 1u32 << 23 // x^8, one byte
+    let n = b_len
+    while n != 0 {
+        if n & 1 == 1 { shift = times(square, shift) }
+        square = times(square, square)
+        n >>= 1
+    }
+    times(shift, a) ^ b
+}
+
+/// Product of two polynomials modulo the CRC-32 polynomial, bits reversed.
+priv fn times(a: u32, b: u32) -> u32 {
+    let out: u32 = 0
+    let y = b
+    for i in 0..32u32 {
+        if a & (1u32 << (31 - i)) != 0 { out ^= y }
+        y = if y & 1 == 1 { (y >> 1) ^ 0xedb8_8320 } else { y >> 1 }
+    }
+    out
+}

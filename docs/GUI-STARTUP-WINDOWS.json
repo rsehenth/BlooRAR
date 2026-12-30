@@ -1,0 +1,42 @@
+[
+  {
+    "run": 1,
+    "title": "BlooRAR",
+    "main_window_ms": 1092.14,
+    "cpu_ms": 218.75,
+    "peak_mib": 135.71,
+    "exit_code": 0
+  },
+  {
+    "run": 2,
+    "title": "BlooRAR",
+    "main_window_ms": 267.57,
+    "cpu_ms": 218.75,
+    "peak_mib": 135.83,
+    "exit_code": 0
+  },
+  {
+    "run": 3,
+    "title": "BlooRAR",
+    "main_window_ms": 261.37,
+    "cpu_ms": 281.25,
+    "peak_mib": 135.69,
+    "exit_code": 0
+  },
+  {
+    "run": 4,
+    "title": "BlooRAR",
+    "main_window_ms": 256.86,
+    "cpu_ms": 171.88,
+    "peak_mib": 135.65,
+    "exit_code": 0
+  },
+  {
+    "run": 5,
+    "title": "BlooRAR",
+    "main_window_ms": 266.84,
+    "cpu_ms": 203.12,
+    "peak_mib": 135.74,
+    "exit_code": 0
+  }
+]

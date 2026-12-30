@@ -1,0 +1,38 @@
+/// Shared state between a running job and whoever watches or cancels it.
+namespace bloorar.services
+
+pub struct Progress {
+    pub done: Atomic<u64>
+    pub total: Atomic<u64>
+    pub stop: Atomic<bool>
+}
+
+pub fn Progress.new() -> Progress {
+    Progress { done: Atomic.new(0u64), total: Atomic.new(0u64), stop: Atomic.new(false) }
+}
+
+/// Prepares for the next job.
+pub fn Progress.reset(p: Progress) {
+    p.done.store(0, .Relaxed)
+    p.total.store(0, .Relaxed)
+    p.stop.store(false, .Relaxed)
+}
+
+pub fn Progress.cancel(p: Progress) { p.stop.store(true, .Relaxed) }
+
+priv fn check_stop(p: Progress) fails { bloorar.engine.Problem } {
+    if p.stop.load(.Relaxed) { fail .Cancelled }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Overwrite { Refuse, Skip, Replace }
+
+@derive(Eq, Show)
+pub struct Report {
+    pub files: u64 = 0
+    pub bytes: u64 = 0
+    pub skipped: u64 = 0
+    pub problems: Vec<bloorar.engine.Problem> = []
+}
+
+priv fn io(e: std.sys.IoError) -> bloorar.engine.Problem { .Io { path: e.path.clone(), kind: e.kind } }

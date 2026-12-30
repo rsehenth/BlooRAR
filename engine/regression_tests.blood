@@ -1,0 +1,41 @@
+namespace bloorar.engine
+
+test "portable member name policy" {
+    assert safe_path("dados\\résumé.txt")? == "dados/résumé.txt"
+    assert (try safe_path("section/../report.txt")) is .Err(.ParentFolder)
+    assert (try safe_path("/report.txt")) is .Err(.Absolute)
+    assert (try safe_path("dir/NUL.txt")) is .Err(.ReservedName)
+    assert (try safe_path("dir/name:stream")) is .Err(.BadCharacter)
+    assert (try safe_path("dir/name. ")) is .Err(.TrailingDotOrSpace)
+}
+
+test "joined DEFLATE matches the original data and checksum" {
+    let first = b"crimson crimson crimson crimson crimson"
+    let second = b"graphite graphite graphite graphite"
+    let packed = std.compress.deflate.deflate(first)
+    let scratch = JoinScratch.new()
+    make_joinable(mut packed, mut scratch)?
+    packed.push_bytes(std.compress.deflate.deflate(second))
+    let expected: Vec<u8> = []
+    expected.push_bytes(first)
+    expected.push_bytes(second)
+    assert std.compress.deflate.inflate_raw(packed, expected.len())?.eq(expected)
+    assert crc32_join(std.hash.crc32(first), std.hash.crc32(second), second.len()) == std.hash.crc32(expected)
+}
+
+test "directory and local header interoperate with Blood's ZIP writer" {
+    let ref = zip.Archive.new()
+    ref.put("nested/notes.txt", b"notes", .Stored)?
+    let bytes = ref.to_bytes()
+    let located = locate(bytes, 0)?
+    match located {
+        .Found(d) => {
+            let entries = read_directory(bytes[d.at..d.at + d.len], d, Limits {})?
+            assert entries.len() == 1
+            assert entries[0].name == "nested/notes.txt"
+            let start = payload_at(bytes, entries[0])?.at
+            assert bytes[start..start + entries[0].packed].eq(b"notes")
+        }
+        _ => assert false
+    }
+}

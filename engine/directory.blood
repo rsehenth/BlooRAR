@@ -1,0 +1,345 @@
+/// Reads ZIP end records and central directories. Every byte is untrusted: a record is checked
+/// against the bytes that hold it before any of its numbers are used.
+namespace bloorar.engine
+
+@derive(Eq, Show)
+pub enum Error {
+    NotZip
+    Malformed { what: str }
+    TooManyEntries { count: u64 }
+    /// Two entries claim the same archive bytes: the shape of a non-recursive ZIP bomb.
+    Overlap { name: str }
+    Bomb { name: str }
+}
+
+/// Limits on what an archive may claim before any payload is decoded.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub max_entries: u64 = 1_000_000
+    /// Total output that needs no ratio check.
+    pub free_output: u64 = 268_435_456
+    /// Highest total output / archive size accepted past `free_output`.
+    pub max_ratio: u64 = 200
+    pub max_output: u64 = 68_719_476_736
+}
+
+pub const METHOD_STORED: u16 = 0
+pub const METHOD_DEFLATE: u16 = 8
+
+/// End record (22) + longest comment (65535) + ZIP64 locator (20).
+pub const TAIL_MAX: u64 = 65_577
+pub const ZIP64_END_LEN: u64 = 56
+pub const LOCAL_LEN: u64 = 30
+
+const SIG_LOCAL: u32 = 0x0403_4b50
+const SIG_CENTRAL: u32 = 0x0201_4b50
+const SIG_END: u32 = 0x0605_4b50
+const SIG_END64: u32 = 0x0606_4b50
+const SIG_LOCATOR64: u32 = 0x0706_4b50
+const MAX32: u64 = 0xffff_ffff
+
+@derive(Copy, Eq, Show)
+pub struct Directory {
+    pub at: u64
+    pub len: u64
+    pub count: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Located {
+    Found(Directory)
+    /// The real numbers are in a ZIP64 end record at this file offset.
+    Zip64 { at: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub name: str
+    /// Name exactly as stored; the local header must repeat it.
+    pub raw_name: Vec<u8>
+    pub method: u16
+    pub flags: u16
+    pub crc: u32
+    pub packed: u64
+    pub size: u64
+    pub header_at: u64
+    pub end_limit: u64
+    pub is_dir: bool
+    pub is_symlink: bool
+    /// MS-DOS local date (high half) and time (low half).
+    pub dos_time: u32
+    /// UTC seconds from the extended timestamp field, when present.
+    pub unix_time: Option<i64>
+}
+
+pub fn Entry.is_encrypted(e: Entry) -> bool { e.flags & 0x2041 != 0 }
+pub fn Entry.has_descriptor(e: Entry) -> bool { e.flags & 8 != 0 }
+
+priv fn need<T>(move got: Option<T>, what: str) -> T fails { Error } {
+    match move got {
+        .Some(x) => x
+        .None => fail Error.Malformed { what: what.clone() }
+    }
+}
+
+priv fn bad(what: str) fails { Error } { fail Error.Malformed { what: what.clone() } }
+
+/// Finds the central directory from the last bytes of a file. `tail` starts at offset `tail_at`
+/// and ends at end of file.
+pub fn locate(tail: [u8], tail_at: u64) -> Located fails { Error } {
+    if tail.len() < 22 { fail .NotZip }
+    let at = tail.len() - 22
+    loop {
+        let r = std.bytes.Reader.new(tail[at..])
+        if need(r.u32_le(), "end record")? == SIG_END {
+            let disk = need(r.u16_le(), "end record")?
+            let dir_disk = need(r.u16_le(), "end record")?
+            let here = need(r.u16_le(), "end record")?
+            let count = need(r.u16_le(), "end record")?
+            let len = need(r.u32_le(), "end record")?.to_u64()
+            let start = need(r.u32_le(), "end record")?.to_u64()
+            let comment = need(r.u16_le(), "end record")?.to_u64()
+            // A signature inside a comment does not end exactly at end of file.
+            if at + 22 + comment == tail.len() {
+                if at >= 20 && (count == 0xffff || len == MAX32 || start == MAX32) {
+                    let l = std.bytes.Reader.new(tail[at - 20..at])
+                    if need(l.u32_le(), "locator")? == SIG_LOCATOR64 {
+                        let start_disk = need(l.u32_le(), "locator")?
+                        let offset = need(l.u64_le(), "locator")?
+                        let disks = need(l.u32_le(), "locator")?
+                        if disk != 0 || dir_disk != 0 || start_disk != 0 || disks != 1 {
+                            bad("split archives are not supported")?
+                        }
+                        let locator_at = tail_at + at - 20
+                        if offset > locator_at || locator_at - offset != ZIP64_END_LEN { bad("ZIP64 end record bounds")? }
+                        return .Zip64 { at: offset }
+                    }
+                }
+                if disk != 0 || dir_disk != 0 || here != count { bad("split archives are not supported")? }
+                return .Found(checked(Directory { at: start, len, count: count.to_u64() }, tail_at + at)?)
+            }
+        }
+        if at == 0 { fail .NotZip }
+        at -= 1
+    }
+}
+
+/// Reads the ZIP64 end record stored at file offset `at`.
+pub fn read_zip64_end(record: [u8], at: u64) -> Directory fails { Error } {
+    let r = std.bytes.Reader.new(record)
+    if need(r.u32_le(), "ZIP64 end record")? != SIG_END64 { bad("ZIP64 end record")? }
+    if need(r.u64_le(), "ZIP64 end record")? != 44 { bad("ZIP64 extensible end records are not supported")? }
+    let _ = need(r.skip(4), "ZIP64 end record")?
+    let disk = need(r.u32_le(), "ZIP64 end record")?
+    let dir_disk = need(r.u32_le(), "ZIP64 end record")?
+    let here = need(r.u64_le(), "ZIP64 end record")?
+    let count = need(r.u64_le(), "ZIP64 end record")?
+    let len = need(r.u64_le(), "ZIP64 end record")?
+    let start = need(r.u64_le(), "ZIP64 end record")?
+    if disk != 0 || dir_disk != 0 || here != count { bad("split archives are not supported")? }
+    checked(Directory { at: start, len, count }, at)?
+}
+
+/// The directory must end exactly where the end records start, and be long enough for its count.
+priv fn checked(d: Directory, end: u64) -> Directory fails { Error } {
+    if d.at > end || d.len != end - d.at || d.count > d.len / 46 { bad("central directory bounds")? }
+    d
+}
+
+/// Parses the whole central directory and refuses overlapping or bomb-shaped archives.
+pub fn read_directory(bytes: [u8], dir: Directory, limits: Limits) -> Vec<Entry> fails { Error } {
+    if dir.count > limits.max_entries { fail .TooManyEntries { count: dir.count } }
+    if bytes.len() != dir.len { bad("central directory length")? }
+    let r = std.bytes.Reader.new(bytes)
+    let entries = Vec.with_capacity<Entry>(dir.count)
+    for _ in 0..dir.count { entries.push(read_entry(mut r, dir.at)?) }
+    if r.remaining() != 0 { bad("trailing central directory bytes")? }
+    set_entry_bounds(mut entries, dir.at)?
+    refuse_bomb(entries, dir.at + dir.len, limits)?
+    entries
+}
+
+priv fn read_entry(mut r: std.bytes.Reader, dir_at: u64) -> Entry fails { Error } {
+    if need(r.u32_le(), "central header")? != SIG_CENTRAL { bad("central header signature")? }
+    let made_by = need(r.u16_le(), "central header")?
+    let _ = need(r.u16_le(), "central header")?
+    let flags = need(r.u16_le(), "central header")?
+    let method = need(r.u16_le(), "central header")?
+    let time = need(r.u16_le(), "central header")?.to_u32()
+    let date = need(r.u16_le(), "central header")?.to_u32()
+    let crc = need(r.u32_le(), "central header")?
+    let packed = need(r.u32_le(), "central header")?.to_u64()
+    let size = need(r.u32_le(), "central header")?.to_u64()
+    let name_len = need(r.u16_le(), "central header")?.to_u64()
+    let extra_len = need(r.u16_le(), "central header")?.to_u64()
+    let comment_len = need(r.u16_le(), "central header")?.to_u64()
+    let disk = need(r.u16_le(), "central header")?
+    let _ = need(r.u16_le(), "central header")?
+    let external = need(r.u32_le(), "central header")?
+    let header_at = need(r.u32_le(), "central header")?.to_u64()
+    let raw = need(r.take(name_len), "entry name")?.to_vec()
+    let extra_bytes = need(r.take(extra_len), "extra field")?.to_vec()
+    let _ = need(r.skip(comment_len), "entry comment")?
+    let extra = std.bytes.Reader.new(extra_bytes)
+    if disk != 0 { bad("split archives are not supported")? }
+
+    let wide_size = size == MAX32
+    let wide_packed = packed == MAX32
+    let wide_header = header_at == MAX32
+    let zip64 = false
+    let unix_time: Option<i64> = .None
+    while extra.remaining() > 0 {
+        let id = need(extra.u16_le(), "extra field")?
+        let len = need(extra.u16_le(), "extra field")?.to_u64()
+        let body = std.bytes.Reader.new(need(extra.take(len), "extra field")?)
+        if id == 1 {
+            if zip64 { bad("duplicate central ZIP64 field")? }
+            zip64 = true
+            if wide_size { size = need(body.u64_le(), "ZIP64 size")? }
+            if wide_packed { packed = need(body.u64_le(), "ZIP64 packed size")? }
+            if wide_header { header_at = need(body.u64_le(), "ZIP64 offset")? }
+        } else if id == 0x5455 && len >= 5 {
+            let has = need(body.u8(), "timestamp")?
+            if has & 1 != 0 { unix_time = .Some(need(body.u32_le(), "timestamp")?.to_i32().to_i64()) }
+        }
+    }
+    let name_bytes: [u8] = raw
+    if flags & 0x800 != 0 && !name_bytes.is_valid_utf8() { bad("invalid UTF-8 entry name")? }
+    if (wide_size || wide_packed || wide_header) && !zip64 { bad("missing ZIP64 values")? }
+    let name = decode_name(raw)
+    // Unix made the entry (high byte 3): the high half of `external` holds st_mode.
+    let mode = if made_by >> 8 == 3 { external >> 16 } else { 0 }
+    let is_dir = name.ends_with("/") || name.ends_with("\\")
+    if is_dir && size != 0 { bad("directory with contents")? }
+    if header_at > dir_at || dir_at - header_at < LOCAL_LEN + name_len || packed > dir_at - header_at - LOCAL_LEN - name_len {
+        bad("entry bounds")?
+    }
+    if method == METHOD_STORED && flags & 1 == 0 && packed != size { bad("stored entry size")? }
+    Entry {
+        name, raw_name: move raw, method, flags, crc, packed, size, header_at, end_limit: dir_at
+        is_dir, is_symlink: mode & 0xf000 == 0xa000, dos_time: (date << 16) | time, unix_time
+    }
+}
+
+priv fn set_entry_bounds(mut entries: Vec<Entry>, dir_at: u64) fails { Error } {
+    let order = Vec.with_capacity<(u64, u64)>(entries.len())
+    for i in 0..entries.len() { order.push((entries[i].header_at, i)) }
+    order.sort()
+    for k in 0..order.len() {
+        let e = entries[order[k].1]
+        let end = e.header_at + LOCAL_LEN + e.raw_name.len() + e.packed
+        let next = if k + 1 < order.len() { order[k + 1].0 } else { dir_at }
+        if end > next { fail .Overlap { name: e.name.clone() } }
+        entries[order[k].1].end_limit = next
+    }
+}
+
+/// DEFLATE cannot expand past 1032:1, so a larger claim is a lie. The total ratio check catches
+/// honest bombs, whose layers each stay below that.
+priv fn refuse_bomb(entries: Vec<Entry>, archive_len: u64, limits: Limits) fails { Error } {
+    let total: u64 = 0
+    for e in entries {
+        if e.method == METHOD_DEFLATE && e.size / 1032 > e.packed { fail .Bomb { name: e.name.clone() } }
+        if e.size > std.u64.MAX - total { fail .Bomb { name: e.name.clone() } }
+        total += e.size
+        if total > limits.max_output || (total > limits.free_output && (limits.max_ratio == 0 || (total - 1) / limits.max_ratio >= archive_len)) { fail .Bomb { name: e.name.clone() } }
+    }
+}
+
+@derive(Copy)
+pub struct LocalPayload {
+    pub at: u64
+    pub wide_packed: bool
+    pub wide_size: bool
+}
+
+/// Checks the fixed local header and member name against the directory entry.
+pub fn payload_at(bytes: [u8], e: Entry) -> LocalPayload fails { Error } {
+    let r = std.bytes.Reader.new(bytes)
+    if need(r.u32_le(), "local header")? != SIG_LOCAL { bad("local header signature")? }
+    let _ = need(r.u16_le(), "local header")?
+    let flags = need(r.u16_le(), "local header")?
+    let method = need(r.u16_le(), "local header")?
+    let _ = need(r.skip(4), "local header")?
+    let crc = need(r.u32_le(), "local CRC")?
+    let packed = need(r.u32_le(), "local packed size")?.to_u64()
+    let size = need(r.u32_le(), "local size")?.to_u64()
+    let name_len = need(r.u16_le(), "local header")?.to_u64()
+    let extra_len = need(r.u16_le(), "local header")?.to_u64()
+    let name = need(r.take(name_len), "local name")?
+    if method != e.method || flags != e.flags || !name.eq(e.raw_name) { bad("local header disagrees with the directory")? }
+    let start = e.header_at + LOCAL_LEN + name_len
+    if start > e.end_limit || extra_len > e.end_limit - start || e.packed > e.end_limit - start - extra_len {
+        fail .Overlap { name: e.name.clone() }
+    }
+    let descriptor = e.has_descriptor()
+    if (crc != e.crc && !(descriptor && crc == 0)) ||
+        (packed != e.packed && packed != MAX32 && !(descriptor && packed == 0)) ||
+        (size != e.size && size != MAX32 && !(descriptor && size == 0)) {
+        bad("local CRC or sizes disagree with the directory")?
+    }
+    LocalPayload { at: start + extra_len, wide_packed: packed == MAX32, wide_size: size == MAX32 }
+}
+
+/// ZIP64 uses ordered size fields when the local 32-bit fields carry sentinels.
+pub fn validate_local_extra(bytes: [u8], local: LocalPayload, e: Entry) fails { Error } {
+    let extra = std.bytes.Reader.new(bytes)
+    let seen = false
+    while extra.remaining() > 0 {
+        let id = need(extra.u16_le(), "local extra field")?
+        let len = need(extra.u16_le(), "local extra field")?.to_u64()
+        let body = std.bytes.Reader.new(need(extra.take(len), "local extra field")?)
+        if id != 1 { continue }
+        if seen { bad("duplicate local ZIP64 field")? }
+        seen = true
+        if local.wide_size { validate_zip64_size(need(body.u64_le(), "local ZIP64 size")?, e.size, e.has_descriptor())? }
+        if local.wide_packed { validate_zip64_size(need(body.u64_le(), "local ZIP64 packed size")?, e.packed, e.has_descriptor())? }
+    }
+    if (local.wide_size || local.wide_packed) && !seen { bad("missing local ZIP64 extra field")? }
+}
+
+priv fn validate_zip64_size(value: u64, expected: u64, descriptor: bool) fails { Error } {
+    if value != expected && !(descriptor && value == 0) { bad("local ZIP64 sizes disagree with the directory")? }
+}
+
+pub fn validate_descriptor(bytes: [u8], local: LocalPayload, e: Entry) fails { Error } {
+    let wide = local.wide_size || local.wide_packed || e.packed >= MAX32 || e.size >= MAX32
+    if descriptor_matches(bytes, e, wide) { return }
+    if bytes.starts_with(b"\x50\x4b\x07\x08") && descriptor_matches(bytes[4..], e, wide) { return }
+    bad("missing or inconsistent data descriptor")?
+}
+
+priv fn descriptor_matches(bytes: [u8], e: Entry, wide: bool) -> bool {
+    let data = std.bytes.Reader.new(bytes)
+    if data.u32_le() != .Some(e.crc) { return false }
+    if wide { return data.u64_le() == .Some(e.packed) && data.u64_le() == .Some(e.size) }
+    data.u32_le() == .Some(e.packed.to_u32()) && data.u32_le() == .Some(e.size.to_u32())
+}
+
+const CP437: [u32; 128] = [
+    0xc7, 0xfc, 0xe9, 0xe2, 0xe4, 0xe0, 0xe5, 0xe7, 0xea, 0xeb, 0xe8, 0xef, 0xee, 0xec, 0xc4, 0xc5,
+    0xc9, 0xe6, 0xc6, 0xf4, 0xf6, 0xf2, 0xfb, 0xf9, 0xff, 0xd6, 0xdc, 0xa2, 0xa3, 0xa5, 0x20a7, 0x192,
+    0xe1, 0xed, 0xf3, 0xfa, 0xf1, 0xd1, 0xaa, 0xba, 0xbf, 0x2310, 0xac, 0xbd, 0xbc, 0xa1, 0xab, 0xbb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f, 0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b, 0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+    0x3b1, 0xdf, 0x393, 0x3c0, 0x3a3, 0x3c3, 0xb5, 0x3c4, 0x3a6, 0x398, 0x3a9, 0x3b4, 0x221e, 0x3c6, 0x3b5, 0x2229,
+    0x2261, 0xb1, 0x2265, 0x2264, 0x2320, 0x2321, 0xf7, 0x2248, 0xb0, 0x2219, 0xb7, 0x221a, 0x207f, 0xb2, 0x25a0, 0xa0,
+]
+
+/// UTF-8 when the bytes are valid UTF-8 (flagged or not), otherwise the CP437 the format names.
+priv fn decode_name(raw: [u8]) -> str {
+    if raw.is_valid_utf8() { return std.bytes.to_str(raw) ?? "" }
+    let out = std.bytes.Bytes.with_capacity(raw.len() * 3)
+    for b in raw {
+        let c: u32 = if b < 128 { b.to_u32() } else { CP437[b.to_u64() - 128] }
+        if c < 0x80 { out.push_byte(c.to_u8()) }
+        else if c < 0x800 { out.push_byte((0xc0 | (c >> 6)).to_u8()); out.push_byte((0x80 | (c & 63)).to_u8()) }
+        else {
+            out.push_byte((0xe0 | (c >> 12)).to_u8())
+            out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+            out.push_byte((0x80 | (c & 63)).to_u8())
+        }
+    }
+    out.to_str() ?? ""
+}

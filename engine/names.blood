@@ -1,0 +1,44 @@
+/// Normalizes an archive member to a relative, portable extraction path.
+namespace bloorar.engine
+
+@derive(Copy, Eq, Show)
+pub enum UnsafeName { Empty, Absolute, ParentFolder, BadCharacter, ReservedName, TrailingDotOrSpace, TooLong, InternalName }
+
+pub fn safe_path(name: str) -> str fails { UnsafeName } {
+    if name.is_empty() { fail .Empty }
+    let slashed = name.replace("\\", "/")
+    if slashed.starts_with("/") { fail .Absolute }
+    if slashed.len() > 4096 { fail .TooLong }
+    let depth: u64 = 0
+    let out = ""
+    for part in slashed.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { fail .ParentFolder }
+        depth += 1
+        if depth > 64 { fail .TooLong }
+        if part.len() > 255 { fail .TooLong }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if c < 32 || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { fail .BadCharacter }
+        }
+        if part.ends_with(".") || part.ends_with(" ") { fail .TrailingDotOrSpace }
+        if std.text.ascii_lower_str(part).starts_with(".bloorar-") { fail .InternalName }
+        if is_device(part) { fail .ReservedName }
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    if out.is_empty() { fail .Empty }
+    out
+}
+
+priv fn is_device(part: str) -> bool {
+    let dot = part.find(".") ?? part.len()
+    let stem = std.text.ascii_lower_str(part[0..dot].trim())
+    match stem {
+        "con" | "prn" | "aux" | "nul" | "conin$$" | "conout$$" => return true
+        _ => {}
+    }
+    if !stem.starts_with("com") && !stem.starts_with("lpt") { return false }
+    let port = stem[3..]
+    port == "¹" || port == "²" || port == "³" || (port.len() == 1 && port.byte(0) >= '0' && port.byte(0) <= '9')
+}

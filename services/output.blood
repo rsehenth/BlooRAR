@@ -1,0 +1,70 @@
+/// Publishes a complete file from a sibling temporary file.
+namespace bloorar.services
+
+@target(os: "windows")
+pub shareable extern service WinPublish {
+    fn rename(@ptr source: [u16], @ptr target: [u16], flags: u32) -> i32 = "MoveFileExW"
+    fn last_error() -> i32 = "GetLastError"
+}
+
+linear struct Output {
+    fd: std.os.Fd
+    at: std.path.OsPath
+    target: std.path.OsPath
+    replace: bool
+}
+
+fn open_output(path: str, how: Overwrite) -> Output needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(how is .Replace) {
+        let _ = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => {
+                let (at, fd) = std.sys.AtomicFile.into_parts(std.sys.AtomicFile.create(path, 420)?)
+                return Output { fd: move fd, at: move at, target: std.path.OsPath.from_str(path), replace: false }
+            }
+            e => fail e
+        }
+        fail std.sys.IoError { path: path.clone(), kind: .Exists }
+    }
+    let (at, fd) = std.sys.AtomicFile.into_parts(std.sys.AtomicFile.create(path, 420)?)
+    Output { fd: move fd, at: move at, target: std.path.OsPath.from_str(path), replace: true }
+}
+
+fn Output.finish(move o: Output) needs { std.sys.Fs, WinPublish } fails { std.sys.IoError } {
+    let Output { fd, at, target, replace } = move o
+    try {
+        std.sys.Fs.close(move fd)?
+        if replace {
+            std.sys.Fs.rename_os(at, target)?
+            return
+        }
+        if std.os.target() is .Windows {
+            windows_publish(at, target)?
+            return
+        }
+        // Keep exclusive publication on hosts without the Windows rename.
+        std.sys.Fs.link_os(at, target)?
+    } catch {
+        e => { std.sys.Fs.remove_os(at)?; fail e }
+    }
+    std.sys.Fs.remove_os(at)?
+}
+
+fn Output.discard(move o: Output) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Output { fd, at, target: _, replace: _ } = move o
+    // The Windows temporary file may hold a sharing mode that denies deletion.
+    std.sys.Fs.close(move fd) catch { e => { std.sys.Fs.remove_os(at)?; fail e } }
+    std.sys.Fs.remove_os(at)?
+}
+
+priv fn windows_publish(at: std.path.OsPath, target: std.path.OsPath)
+    needs { WinPublish } fails { std.sys.IoError }
+{
+    let source = at.to_win32_wide() catch { _ => fail std.sys.IoError { path: at.display_safe(), kind: .Invalid } }
+    let dest = target.to_win32_wide() catch { _ => fail std.sys.IoError { path: target.display_safe(), kind: .Invalid } }
+    // Sibling paths are on the same volume. Neither replacement nor copy/delete is enabled.
+    if WinPublish.rename(source, dest, 0) == 0 {
+        let code = WinPublish.last_error()
+        let kind: std.sys.IoKind = if code == 80 || code == 183 { .Exists } else { .Other { code } }
+        fail std.sys.IoError { path: target.display_safe(), kind }
+    }
+}

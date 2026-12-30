@@ -1,0 +1,8 @@
+/// Interface text in English and Brazilian Portuguese. A missing translation does not compile.
+Package {
+    name: "bloorar.i18n"
+    version: "0.0.1"
+    src: "."
+    caps: []
+    deps: [Dep { name: "bloorar.engine", caps: [] }]
+}

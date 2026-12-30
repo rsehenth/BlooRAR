@@ -1,0 +1,10 @@
+Package {
+    name: "bloorar.research"
+    version: "0.0.1"
+    caps: []
+    test_deps: [
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "xz", source: .Blood }
+        Dep { name: "lz4", source: .Blood }
+    ]
+}

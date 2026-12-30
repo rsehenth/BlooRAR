@@ -1,0 +1,154 @@
+/// Turns a flat ZIP directory into folders and rows. Pure: names are untrusted and only shown.
+namespace bloorar.gui
+
+const ROOT: u64 = 0xffff_ffff_ffff_ffff
+/// Folder levels synthesized per entry; deeper components stay in the leaf name.
+const MAX_DEPTH: u64 = 64
+
+@derive(Copy, Eq, Show)
+enum SortKey { Name, Size, Packed, Type, Modified }
+
+struct Item {
+    name: str
+    lower: str
+    parent: u64
+    is_dir: bool
+    size: u64 = 0
+    packed: u64 = 0
+    /// MS-DOS local date (high half) and time (low half); 0 when unknown.
+    time: u32 = 0
+}
+
+struct Tree {
+    items: Vec<Item> = []
+    size: u64 = 0
+    packed: u64 = 0
+    files: u64 = 0
+}
+
+fn build_tree(entries: [bloorar.engine.Entry]) -> Tree {
+    // Every member of "a/" sorts into one run, so a stack of open folders is enough.
+    let order = Vec.with_capacity<u64>(entries.len())
+    for i in 0..entries.len() { order.push(i) }
+    order.sort_by({ a, b => std.Ord.cmp(entries[a].name, entries[b].name) })
+    let tree = Tree {}
+    let open: Vec<u64> = []
+    for ix in order {
+        let e = entries[ix]
+        let parts: Vec<str> = []
+        for part in e.name.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
+        if parts.is_empty() { continue }
+        let deep = std.num.min(if e.is_dir { parts.len() } else { parts.len() - 1 }, MAX_DEPTH)
+        let same: u64 = 0
+        while same < deep && same < open.len() && tree.items[open[same]].name == parts[same] { same += 1 }
+        while open.len() > same { let _ = open.pop() catch { NotFound { .. } => 0 } }
+        while open.len() < deep {
+            let name = parts[open.len()].clone()
+            let parent = if open.is_empty() { ROOT } else { open[open.len() - 1] }
+            let lower = name.lower()
+            open.push(tree.items.len())
+            tree.items.push(Item { name, lower, parent, is_dir: true })
+        }
+        if e.is_dir && parts.len() <= MAX_DEPTH {
+            let folder = open[open.len() - 1]
+            tree.items[folder].time = std.num.max(tree.items[folder].time, e.dos_time)
+            continue
+        }
+        let name = std.text.join(parts[deep..parts.len()].to_vec(), "/")
+        let lower = name.lower()
+        let parent = if open.is_empty() { ROOT } else { open[open.len() - 1] }
+        tree.items.push(Item { name, lower, parent, is_dir: e.is_dir, size: e.size, packed: e.packed, time: e.dos_time })
+        if !e.is_dir {
+            tree.size += e.size
+            tree.packed += e.packed
+            tree.files += 1
+            for folder in open {
+                tree.items[folder].size += e.size
+                tree.items[folder].packed += e.packed
+                tree.items[folder].time = std.num.max(tree.items[folder].time, e.dos_time)
+            }
+        }
+    }
+    tree
+}
+
+/// Children of `folder`, or every name in the archive holding `query` when there is one.
+fn visible_rows(tree: Tree, folder: u64, query: str, key: SortKey, desc: bool) -> Vec<u64> {
+    let needle = query.trim().lower()
+    let rows: Vec<u64> = []
+    for i in 0..tree.items.len() {
+        let hit = if needle.is_empty() { tree.items[i].parent == folder } else { tree.items[i].lower.contains(needle) }
+        if hit { rows.push(i) }
+    }
+    rows.sort_by({ a, b => compare(tree.items[a], tree.items[b], key, desc) })
+    rows
+}
+
+/// Folders stay on top in both directions.
+fn compare(a: Item, b: Item, key: SortKey, desc: bool) -> Ordering {
+    if a.is_dir != b.is_dir { return if a.is_dir { .Less } else { .Greater } }
+    let by_key = match key {
+        .Name => std.Ord.cmp(a.lower, b.lower)
+        .Size => std.Ord.cmp(a.size, b.size)
+        .Packed => std.Ord.cmp(a.packed, b.packed)
+        .Type => std.Ord.cmp(extension(a.lower), extension(b.lower))
+        .Modified => std.Ord.cmp(a.time, b.time)
+    }
+    let order = if by_key is .Equal { std.Ord.cmp(a.lower, b.lower) } else { by_key }
+    if !desc { order } else {
+        match order { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+    }
+}
+
+fn extension(name: str) -> str {
+    let parts = name.split(".")
+    if parts.len() < 2 || parts[0].is_empty() && parts.len() == 2 { return "" }
+    parts[parts.len() - 1].clone()
+}
+
+fn type_name(item: Item, lang: bloorar.i18n.Language) -> str {
+    if item.is_dir { return bloorar.i18n.choose(lang, "Folder", "Pasta") }
+    let ext = extension(item.lower).upper()
+    if ext.is_empty() || ext.len() > 8 { return bloorar.i18n.choose(lang, "File", "Arquivo") }
+    if lang is .Portuguese { "Arquivo $ext" } else { "$ext file" }
+}
+
+fn format_size(bytes: u64, lang: bloorar.i18n.Language) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let units = ["KB", "MB", "GB", "TB"]
+    let scale: u64 = 1024
+    let unit: u64 = 0
+    while unit < 3 && bytes / scale >= 1024 { scale *= 1024; unit += 1 }
+    let tenths = bytes / scale * 10 + (bytes % scale * 10 + scale / 2) / scale
+    let whole = tenths / 10
+    let frac = tenths % 10
+    let point = if lang is .Portuguese { "," } else { "." }
+    let number = if whole >= 100 || frac == 0 { "${if frac >= 5 { whole + 1 } else { whole }}" } else { "$whole$point$frac" }
+    "$number ${units[unit]}"
+}
+
+fn format_time(time: u32, lang: bloorar.i18n.Language) -> str {
+    let date = time >> 16
+    if date == 0 { return "" }
+    let day = two(date & 31)
+    let month = two((date >> 5) & 15)
+    let year = (date >> 9) + 1980
+    let hour = two((time & 0xffff) >> 11)
+    let minute = two((time >> 5) & 63)
+    if lang is .Portuguese { "$day/$month/$year $hour:$minute" } else { "$month/$day/$year $hour:$minute" }
+}
+
+fn two(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The folder part of a Windows path, without the trailing separator.
+fn parent_path(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { cut = i } }
+    path[0..cut].clone()
+}
+
+fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { from = i + 1 } }
+    path[from..path.len()].clone()
+}

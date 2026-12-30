@@ -1,0 +1,122 @@
+/// Writes ZIP headers. A local header has the same length before and after its sizes are known,
+/// so a caller can write a placeholder, stream the payload, then write the header again in place.
+namespace bloorar.engine
+
+pub struct Record {
+    pub name: str
+    pub method: u16
+    pub crc: u32 = 0
+    pub packed: u64 = 0
+    pub size: u64 = 0
+    pub header_at: u64 = 0
+    pub unix_time: i64 = 0
+    /// Chosen before compressing, from the input size: room for 64-bit sizes in the local header.
+    pub wide: bool = false
+}
+
+/// Files from this size on get 64-bit size fields. The gap below 4 GiB leaves room for payloads
+/// that grow when compressed.
+pub const WIDE_FROM: u64 = 0xf000_0000
+
+const FLAG_UTF8: u16 = 0x0800
+
+priv fn fits32(n: u64) -> u32 { if n >= MAX32 { 0xffff_ffff } else { n.to_u32() } }
+
+priv fn push_dos_time(mut out: Vec<u8>, unix_time: i64) {
+    let day: i64 = 86_400
+    // MS-DOS dates cover 1980 to 2107.
+    let t = std.num.clamp<i64>(unix_time, 315_532_800, 4_354_819_198)
+    let d = std.time.civil_from_days(t / day)
+    let s = t % day
+    let year = (d.year - 1980).to_u16()
+    let month: u8 = d.month
+    let dom: u8 = d.day
+    out.push_u16_le((s / 3600).to_u16() << 11 | (s / 60 % 60).to_u16() << 5 | (s % 60 / 2).to_u16())
+    out.push_u16_le(year << 9 | month.to_u16() << 5 | dom.to_u16())
+}
+
+priv fn push_common(mut out: Vec<u8>, r: Record, version: u16) {
+    out.push_u16_le(version)
+    out.push_u16_le(FLAG_UTF8)
+    out.push_u16_le(r.method)
+    push_dos_time(mut out, r.unix_time)
+    out.push_u32_le(r.crc)
+}
+
+priv fn push_timestamp(mut out: Vec<u8>, unix_time: i64) {
+    out.push_u16_le(0x5455)
+    out.push_u16_le(5)
+    out.push(1)
+    out.push_u32_le(unix_time.to_u32())
+}
+
+pub fn push_local(mut out: Vec<u8>, r: Record) {
+    out.push_u32_le(SIG_LOCAL)
+    push_common(mut out, r, if r.wide { 45 } else { 20 })
+    out.push_u32_le(if r.wide { 0xffff_ffff } else { r.packed.to_u32() })
+    out.push_u32_le(if r.wide { 0xffff_ffff } else { r.size.to_u32() })
+    out.push_u16_le(r.name.len().to_u16())
+    out.push_u16_le(if r.wide { 29 } else { 9 })
+    out.push_bytes(r.name)
+    if r.wide {
+        out.push_u16_le(1)
+        out.push_u16_le(16)
+        out.push_u64_le(r.size)
+        out.push_u64_le(r.packed)
+    }
+    push_timestamp(mut out, r.unix_time)
+}
+
+pub fn push_central(mut out: Vec<u8>, r: Record) {
+    let wide: Vec<u8> = []
+    if r.size >= MAX32 { wide.push_u64_le(r.size) }
+    if r.packed >= MAX32 { wide.push_u64_le(r.packed) }
+    if r.header_at >= MAX32 { wide.push_u64_le(r.header_at) }
+    let version: u16 = if r.wide || wide.len() > 0 { 45 } else { 20 }
+    out.push_u32_le(SIG_CENTRAL)
+    out.push_u16_le(version)
+    push_common(mut out, r, version)
+    out.push_u32_le(fits32(r.packed))
+    out.push_u32_le(fits32(r.size))
+    out.push_u16_le(r.name.len().to_u16())
+    out.push_u16_le((9 + if wide.len() > 0 { wide.len() + 4 } else { 0 }).to_u16())
+    out.push_u16_le(0) // comment
+    out.push_u16_le(0) // disk
+    out.push_u16_le(0) // internal attributes
+    out.push_u32_le(if r.name.ends_with("/") { 0x10 } else { 0x20 }) // MS-DOS directory or archive bit
+    out.push_u32_le(fits32(r.header_at))
+    out.push_bytes(r.name)
+    if wide.len() > 0 {
+        out.push_u16_le(1)
+        out.push_u16_le(wide.len().to_u16())
+        out.push_bytes(wide)
+    }
+    push_timestamp(mut out, r.unix_time)
+}
+
+pub fn push_end(mut out: Vec<u8>, dir: Directory) {
+    if dir.count >= 0xffff || dir.at >= MAX32 || dir.len >= MAX32 {
+        out.push_u32_le(SIG_END64)
+        out.push_u64_le(ZIP64_END_LEN - 12)
+        out.push_u16_le(45)
+        out.push_u16_le(45)
+        out.push_u32_le(0)
+        out.push_u32_le(0)
+        out.push_u64_le(dir.count)
+        out.push_u64_le(dir.count)
+        out.push_u64_le(dir.len)
+        out.push_u64_le(dir.at)
+        out.push_u32_le(SIG_LOCATOR64)
+        out.push_u32_le(0)
+        out.push_u64_le(dir.at + dir.len)
+        out.push_u32_le(1)
+    }
+    let count: u16 = if dir.count >= 0xffff { 0xffff } else { dir.count.to_u16() }
+    out.push_u32_le(SIG_END)
+    out.push_u32_le(0)
+    out.push_u16_le(count)
+    out.push_u16_le(count)
+    out.push_u32_le(fits32(dir.len))
+    out.push_u32_le(fits32(dir.at))
+    out.push_u16_le(0)
+}

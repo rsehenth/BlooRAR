@@ -1,0 +1,190 @@
+{
+  "files": 131,
+  "source_bytes": 57773952,
+  "runs": {
+    "phase_00": [
+      {
+        "create": {
+          "wall_ms": 265.08640000247397,
+          "cpu_ms": 453.125,
+          "peak_mib": 52.0625
+        },
+        "verify": {
+          "wall_ms": 64.14769999901182,
+          "cpu_ms": 78.125,
+          "peak_mib": 7.9375
+        },
+        "extract": {
+          "wall_ms": 444.68630000119447,
+          "cpu_ms": 281.25,
+          "peak_mib": 8.19921875
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 201.74250000127358,
+          "cpu_ms": 406.25,
+          "peak_mib": 47.4921875
+        },
+        "verify": {
+          "wall_ms": 82.75940000021365,
+          "cpu_ms": 125.0,
+          "peak_mib": 7.93359375
+        },
+        "extract": {
+          "wall_ms": 475.5985000010696,
+          "cpu_ms": 312.5,
+          "peak_mib": 8.06640625
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 206.91689999875962,
+          "cpu_ms": 421.875,
+          "peak_mib": 48.11328125
+        },
+        "verify": {
+          "wall_ms": 75.80740000048536,
+          "cpu_ms": 62.5,
+          "peak_mib": 8.1796875
+        },
+        "extract": {
+          "wall_ms": 436.9838999991771,
+          "cpu_ms": 187.5,
+          "peak_mib": 8.03515625
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 216.38729999904172,
+          "cpu_ms": 437.5,
+          "peak_mib": 46.78125
+        },
+        "verify": {
+          "wall_ms": 82.91950000057113,
+          "cpu_ms": 62.5,
+          "peak_mib": 7.80078125
+        },
+        "extract": {
+          "wall_ms": 466.93930000037653,
+          "cpu_ms": 281.25,
+          "peak_mib": 7.7890625
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 170.144400002755,
+          "cpu_ms": 375.0,
+          "peak_mib": 48.703125
+        },
+        "verify": {
+          "wall_ms": 65.16030000057071,
+          "cpu_ms": 31.25,
+          "peak_mib": 7.89453125
+        },
+        "extract": {
+          "wall_ms": 452.4277999989863,
+          "cpu_ms": 265.625,
+          "peak_mib": 7.91796875
+        },
+        "archive_bytes": 35705431
+      }
+    ],
+    "phase_01": [
+      {
+        "create": {
+          "wall_ms": 162.65869999915594,
+          "cpu_ms": 437.5,
+          "peak_mib": 49.453125
+        },
+        "verify": {
+          "wall_ms": 56.89839999831747,
+          "cpu_ms": 140.625,
+          "peak_mib": 8.24609375
+        },
+        "extract": {
+          "wall_ms": 108.50240000218037,
+          "cpu_ms": 234.375,
+          "peak_mib": 7.5078125
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 243.19850000028964,
+          "cpu_ms": 468.75,
+          "peak_mib": 44.66796875
+        },
+        "verify": {
+          "wall_ms": 82.55890000145882,
+          "cpu_ms": 109.375,
+          "peak_mib": 8.12890625
+        },
+        "extract": {
+          "wall_ms": 166.54120000021067,
+          "cpu_ms": 265.625,
+          "peak_mib": 7.34375
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 170.5909000011161,
+          "cpu_ms": 437.5,
+          "peak_mib": 47.4453125
+        },
+        "verify": {
+          "wall_ms": 75.95500000024913,
+          "cpu_ms": 93.75,
+          "peak_mib": 7.75
+        },
+        "extract": {
+          "wall_ms": 117.85249999957159,
+          "cpu_ms": 265.625,
+          "peak_mib": 7.40234375
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 192.06320000012056,
+          "cpu_ms": 437.5,
+          "peak_mib": 48.1484375
+        },
+        "verify": {
+          "wall_ms": 75.86570000057691,
+          "cpu_ms": 78.125,
+          "peak_mib": 7.859375
+        },
+        "extract": {
+          "wall_ms": 117.57180000131484,
+          "cpu_ms": 187.5,
+          "peak_mib": 7.08203125
+        },
+        "archive_bytes": 35705431
+      },
+      {
+        "create": {
+          "wall_ms": 159.92069999992964,
+          "cpu_ms": 390.625,
+          "peak_mib": 49.5859375
+        },
+        "verify": {
+          "wall_ms": 66.21019999874989,
+          "cpu_ms": 140.625,
+          "peak_mib": 8.19921875
+        },
+        "extract": {
+          "wall_ms": 145.36450000014156,
+          "cpu_ms": 218.75,
+          "peak_mib": 7.2109375
+        },
+        "archive_bytes": 35705431
+      }
+    ]
+  }
+}

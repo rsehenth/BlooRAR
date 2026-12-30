@@ -1,0 +1,12 @@
+namespace bloorar.services
+
+test "a cancelled create does not publish an archive" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.Tasks.Deterministic, WinPublish } {
+        std.sys.Fs.write("payload.txt", b"compress me")?
+        let p = Progress.new()
+        p.cancel()
+        assert (try create("cancelled.zip", ["payload.txt"], Options {}, p)) is .Err(.Cancelled)
+        assert (try std.sys.Fs.lstat("cancelled.zip")) is .Err(std.sys.IoError { kind: .NotFound, .. })
+        assert std.sys.Fs.list(".")?.len() == 1
+    }
+}

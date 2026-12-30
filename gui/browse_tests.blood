@@ -1,0 +1,49 @@
+namespace bloorar.gui
+
+priv fn zip_entry(name: str, size: u64) -> bloorar.engine.Entry {
+    bloorar.engine.Entry {
+        name: name.clone(), raw_name: [], method: 0, flags: 0, crc: 0, packed: size / 2, size,
+        header_at: 0, end_limit: 0, is_dir: name.ends_with("/"), is_symlink: false,
+        dos_time: 0x5942_7343, unix_time: .None,
+    }
+}
+
+priv fn names(tree: Tree, rows: [u64]) -> str {
+    let out: Vec<str> = []
+    for i in rows { out.push(tree.items[i].name.clone()) }
+    std.text.join(out, " ")
+}
+
+test "a flat directory becomes folders with their sizes, sorted folders first" {
+    let tree = build_tree([zip_entry("b.txt", 10), zip_entry("src/x/deep.blood", 100), zip_entry("src/", 0), zip_entry("src/a.blood", 20),
+        zip_entry("src-old/a", 1), zip_entry("A.md", 4)])
+    assert tree.files == 5 && tree.size == 135
+    let top = visible_rows(tree, ROOT, "", .Name, false)
+    assert names(tree, top) == "src src-old A.md b.txt"
+    let src = top[0]
+    assert tree.items[src].size == 120
+    assert names(tree, visible_rows(tree, src, "", .Name, false)) == "x a.blood"
+    assert names(tree, visible_rows(tree, ROOT, "", .Size, true)) == "src src-old b.txt A.md"
+    assert names(tree, visible_rows(tree, ROOT, "BLOOD", .Name, false)) == "a.blood deep.blood"
+}
+
+test "a hostile nesting depth is bounded" {
+    let name = ""
+    for _ in 0..5000 { name.push("a/") }
+    name.push("leaf")
+    let tree = build_tree([zip_entry(name, 1)])
+    assert tree.items.len() == MAX_DEPTH + 1
+    assert tree.items[MAX_DEPTH].name.ends_with("/leaf")
+}
+
+test "sizes, dates and types read naturally in both languages" {
+    assert format_size(512, .English) == "512 B"
+    assert format_size(1536, .Portuguese) == "1,5 KB"
+    assert format_size(48 * 1024 * 1024, .English) == "48 MB"
+    assert format_time(0x5942_7343, .Portuguese) == "02/10/2024 14:26"
+    assert format_time(0, .English) == ""
+    let tree = build_tree([zip_entry("x.tar.gz", 1)])
+    assert type_name(tree.items[0], .Portuguese) == "Arquivo GZ"
+    assert extension(".gitignore") == ""
+    assert parent_path("C:\\a\\b.zip") == "C:\\a" && file_name("C:\\a\\b.zip") == "b.zip"
+}

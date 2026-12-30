@@ -1,0 +1,20 @@
+/// Recognizes archive formats by their first bytes, never by file extension.
+namespace bloorar.engine
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Zip, Gzip, Bzip2, Xz, Zstd, Lz4, SevenZip, Rar4, Rar5, Tar, Unknown }
+
+/// `head` is the start of the file; 262 bytes are enough for every format.
+pub fn kind_of(head: [u8]) -> Kind {
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") { .Zip }
+    else if head.starts_with(b"\x1f\x8b") { .Gzip }
+    else if head.starts_with(b"BZh") { .Bzip2 }
+    else if head.starts_with(b"\xfd7zXZ\x00") { .Xz }
+    else if head.starts_with(b"\x28\xb5\x2f\xfd") { .Zstd }
+    else if head.starts_with(b"\x04\x22\x4d\x18") { .Lz4 }
+    else if head.starts_with(b"7z\xbc\xaf\x27\x1c") { .SevenZip }
+    else if head.starts_with(b"Rar!\x1a\x07\x01\x00") { .Rar5 }
+    else if head.starts_with(b"Rar!\x1a\x07\x00") { .Rar4 }
+    else if head.len() >= 262 && head[257..262].eq(b"ustar") { .Tar }
+    else { .Unknown }
+}

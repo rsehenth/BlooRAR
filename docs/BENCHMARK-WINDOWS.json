@@ -1,0 +1,411 @@
+{
+  "source_bytes": 57773952,
+  "source_files": 131,
+  "exe_bytes": {
+    "BlooRAR": 1009664,
+    "7-Zip": 1332224,
+    "WinRAR": 3096360
+  },
+  "runs": [
+    {
+      "tool": "BlooRAR",
+      "operation": "create",
+      "trial": 1,
+      "wall_ms": 638.6367999984941,
+      "cpu_ms": 343.75,
+      "peak_mib": 43.34765625,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 86.27366005187521
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "verify",
+      "trial": 1,
+      "wall_ms": 51.65350000243052,
+      "cpu_ms": 31.25,
+      "peak_mib": 7.87109375,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 1066.6757175621192
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "extract",
+      "trial": 1,
+      "wall_ms": 178.14390000057756,
+      "cpu_ms": 156.25,
+      "peak_mib": 7.87109375,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 309.2866731867264
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "create",
+      "trial": 1,
+      "wall_ms": 1766.2044999997306,
+      "cpu_ms": 2234.375,
+      "peak_mib": 105.5625,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 31.1954443439001
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "verify",
+      "trial": 1,
+      "wall_ms": 77.71049999792012,
+      "cpu_ms": 31.25,
+      "peak_mib": 9.11328125,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 709.0101618334994
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "extract",
+      "trial": 1,
+      "wall_ms": 144.12649999940186,
+      "cpu_ms": 109.375,
+      "peak_mib": 9.1328125,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 382.28593756121296
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "create",
+      "trial": 1,
+      "wall_ms": 418.10419999819715,
+      "cpu_ms": 2125.0,
+      "peak_mib": 30.73046875,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 131.77943244752166
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "verify",
+      "trial": 1,
+      "wall_ms": 200.78429999921354,
+      "cpu_ms": 234.375,
+      "peak_mib": 25.87109375,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 274.41156594366845
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "extract",
+      "trial": 1,
+      "wall_ms": 260.55489999998827,
+      "cpu_ms": 234.375,
+      "peak_mib": 25.90234375,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 211.46228368643224
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "create",
+      "trial": 2,
+      "wall_ms": 1746.3177999998152,
+      "cpu_ms": 2296.875,
+      "peak_mib": 105.6640625,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 31.550691506261536
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "verify",
+      "trial": 2,
+      "wall_ms": 73.22849999764003,
+      "cpu_ms": 62.5,
+      "peak_mib": 9.10546875,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 752.4056095845627
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "extract",
+      "trial": 2,
+      "wall_ms": 147.90130000255886,
+      "cpu_ms": 125.0,
+      "peak_mib": 9.140625,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 372.5290729610507
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "create",
+      "trial": 2,
+      "wall_ms": 414.9327000013727,
+      "cpu_ms": 2546.875,
+      "peak_mib": 30.68359375,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 132.78667644055344
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "verify",
+      "trial": 2,
+      "wall_ms": 192.17399999979534,
+      "cpu_ms": 171.875,
+      "peak_mib": 25.80859375,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 286.7064960907624
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "extract",
+      "trial": 2,
+      "wall_ms": 253.35679999989225,
+      "cpu_ms": 218.75,
+      "peak_mib": 25.8203125,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 217.47012189809365
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "create",
+      "trial": 2,
+      "wall_ms": 77.24660000167205,
+      "cpu_ms": 390.625,
+      "peak_mib": 53.796875,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 713.2680814235821
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "verify",
+      "trial": 2,
+      "wall_ms": 52.20769999868935,
+      "cpu_ms": 62.5,
+      "peak_mib": 8.01171875,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 1055.3526430214451
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "extract",
+      "trial": 2,
+      "wall_ms": 200.22090000202297,
+      "cpu_ms": 187.5,
+      "peak_mib": 8.14453125,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 275.1837304653551
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "create",
+      "trial": 3,
+      "wall_ms": 421.6667000000598,
+      "cpu_ms": 3187.5,
+      "peak_mib": 30.72265625,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 130.66607863433296
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "verify",
+      "trial": 3,
+      "wall_ms": 217.40249999857042,
+      "cpu_ms": 171.875,
+      "peak_mib": 25.92578125,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 253.43560529455644
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "extract",
+      "trial": 3,
+      "wall_ms": 256.461600001785,
+      "cpu_ms": 234.375,
+      "peak_mib": 25.82421875,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 214.83736426546517
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "create",
+      "trial": 3,
+      "wall_ms": 85.35589999883086,
+      "cpu_ms": 453.125,
+      "peak_mib": 49.23828125,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 645.5035232531341
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "verify",
+      "trial": 3,
+      "wall_ms": 48.95540000143228,
+      "cpu_ms": 62.5,
+      "peak_mib": 7.8515625,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 1125.463874834554
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "extract",
+      "trial": 3,
+      "wall_ms": 208.84809999915888,
+      "cpu_ms": 156.25,
+      "peak_mib": 7.734375,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 263.81630563030933
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "create",
+      "trial": 3,
+      "wall_ms": 1717.9580999982136,
+      "cpu_ms": 2203.125,
+      "peak_mib": 105.66796875,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 32.07152385133537
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "verify",
+      "trial": 3,
+      "wall_ms": 74.26659999691765,
+      "cpu_ms": 31.25,
+      "peak_mib": 9.11328125,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 741.8884691365198
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "extract",
+      "trial": 3,
+      "wall_ms": 133.5679000003438,
+      "cpu_ms": 109.375,
+      "peak_mib": 9.12109375,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 412.5058055082522
+    }
+  ],
+  "medians": [
+    {
+      "tool": "BlooRAR",
+      "operation": "create",
+      "wall_ms": 85.36,
+      "cpu_ms": 390.62,
+      "peak_mib": 49.24,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 645.5
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "verify",
+      "wall_ms": 51.65,
+      "cpu_ms": 62.5,
+      "peak_mib": 7.87,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 1066.68
+    },
+    {
+      "tool": "BlooRAR",
+      "operation": "extract",
+      "wall_ms": 200.22,
+      "cpu_ms": 156.25,
+      "peak_mib": 7.87,
+      "archive_bytes": 35705431,
+      "throughput_mib_s": 275.18
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "create",
+      "wall_ms": 1746.32,
+      "cpu_ms": 2234.38,
+      "peak_mib": 105.66,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 31.55
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "verify",
+      "wall_ms": 74.27,
+      "cpu_ms": 31.25,
+      "peak_mib": 9.11,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 741.89
+    },
+    {
+      "tool": "7-Zip",
+      "operation": "extract",
+      "wall_ms": 144.13,
+      "cpu_ms": 109.38,
+      "peak_mib": 9.13,
+      "archive_bytes": 35738418,
+      "throughput_mib_s": 382.29
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "create",
+      "wall_ms": 418.1,
+      "cpu_ms": 2546.88,
+      "peak_mib": 30.72,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 131.78
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "verify",
+      "wall_ms": 200.78,
+      "cpu_ms": 171.88,
+      "peak_mib": 25.87,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 274.41
+    },
+    {
+      "tool": "WinRAR",
+      "operation": "extract",
+      "wall_ms": 256.46,
+      "cpu_ms": 234.38,
+      "peak_mib": 25.82,
+      "archive_bytes": 35840644,
+      "throughput_mib_s": 214.84
+    }
+  ],
+  "cli_startup": [
+    {
+      "wall_ms": 20.007299997814698,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.44140625
+    },
+    {
+      "wall_ms": 21.938099998806138,
+      "cpu_ms": 31.25,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 20.494899999903282,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 47.060100001544924,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.44921875
+    },
+    {
+      "wall_ms": 26.813799999217736,
+      "cpu_ms": 15.625,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 28.406000001268694,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 27.726000000257045,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 28.836699999374105,
+      "cpu_ms": 0.0,
+      "peak_mib": 5.4453125
+    },
+    {
+      "wall_ms": 24.62549999836483,
+      "cpu_ms": 46.875,
+      "peak_mib": 5.44921875
+    }
+  ]
+}

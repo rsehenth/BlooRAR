@@ -1,0 +1,43 @@
+# Build output. The license texts and third-party notices in dist/ stay tracked.
+/dist/*
+!/dist/*LICENSE.txt
+!/dist/THIRD-PARTY-NOTICES.md
+/target/
+/.blood/
+*.exe
+*.pdb
+*.ilk
+*.obj
+# Written by rc. The build links the tracked copy, gui/icon_res.lib.
+/assets/app.res
+
+# Tools, editors and operating systems
+__pycache__/
+.venv/
+/.claude/*
+!/.claude/skills/
+.vs/
+.vscode/
+.idea/
+.kiro/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Logs, temporary files, archives produced by tests and benchmarks
+*.log
+*.tmp
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+*.zst
+*.xz
+
+# Local settings and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pfx

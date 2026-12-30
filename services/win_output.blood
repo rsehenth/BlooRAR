@@ -1,0 +1,209 @@
+/// Windows x64 extraction boundary. All untrusted names passed to NtCreateFile are single components.
+namespace bloorar.services
+
+@repr(C)
+@derive(Copy)
+struct ObjectAttributes {
+    length: u32
+    root: u64
+    name: u64
+    attributes: u32
+    security: u64
+    quality: u64
+}
+
+@repr(C)
+@derive(Copy)
+struct IoStatus { status: u64, information: u64 }
+
+@target(os: "windows")
+pub shareable extern service WinExtract {
+    fn full_path(@ptr path: [u16], capacity: u32, @ptr mut buffer: [u16], file_part: u64) -> u32 = "GetFullPathNameW"
+    fn volume_name(@ptr drive: [u16], @ptr mut buffer: [u16], capacity: u32) -> i32 = "GetVolumeNameForVolumeMountPointW"
+    fn volume_info(handle: u64, name: u64, name_size: u32, serial: u64, max_component: u64,
+        system_flags: u64, @ptr mut fs: [u16], fs_size: u32) -> i32 = "GetVolumeInformationByHandleW"
+    fn drive_type(@ptr drive: [u16]) -> u32 = "GetDriveTypeW"
+    fn open_root(@ptr path: [u16], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    fn attributes(handle: u64, class: u32, mut info: u64, size: u32) -> i32 = "GetFileInformationByHandleEx"
+    fn process_heap() -> u64 = "GetProcessHeap"
+    fn allocate(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"
+    fn free(heap: u64, flags: u32, address: u64) -> i32 = "HeapFree"
+    fn copy_bytes(address: u64, @ptr bytes: [u8], count: u64) -> u64 = "memcpy"
+    fn open_child(mut handle: u64, access: u32, oa: ObjectAttributes, mut status: IoStatus,
+        allocation: u64, attrs: u32, share: u32, disposition: u32, options: u32, ea: u64, ea_len: u32) -> i32 = "NtCreateFile"
+    fn set_info(handle: u64, mut status: IoStatus, @ptr bytes: [u8], len: u32, class: u32) -> i32 = "NtSetInformationFile"
+    fn write_file(handle: u64, @ptr bytes: [u8], count: u32, mut written: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn set_time(handle: u64, created: u64, accessed: u64, mut modified: u64) -> i32 = "SetFileTime"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn last_error() -> i32 = "GetLastError"
+    fn process_id() -> u32 = "GetCurrentProcessId"
+    fn ticks() -> u64 = "GetTickCount64"
+}
+
+const SYNC: u32 = 0x100000
+const DIR_ACCESS: u32 = SYNC | 0x80 | 0x20 // READ_ATTRIBUTES | TRAVERSE
+const FILE_ACCESS: u32 = SYNC | 0x10000 | 0x100 | 2 // DELETE | WRITE_ATTRIBUTES | WRITE_DATA
+const SHARE_DIRECTORY: u32 = 1 // SHARE_READ, deny write-data and delete opens
+const INVALID_HANDLE: u64 = 0xffffffffffffffff
+const REPARSE: u32 = 0x400
+const DIRECTORY: u32 = 0x10
+
+linear struct WindowsDirs { handles: Vec<u64> }
+linear struct WindowsOutput { handle: u64, temporary: str }
+
+fn WindowsDirs.close(move dirs: WindowsDirs) needs { WinExtract } {
+    let WindowsDirs { handles } = move dirs
+    for i in 0..handles.len() {
+        let _ = WinExtract.close_handle(handles[handles.len() - 1 - i])
+    }
+}
+
+priv fn wide(path: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(path)
+    units.push(0)
+    units
+}
+
+priv fn invalid(path: str) -> bloorar.engine.Problem { .Io { path: path.clone(), kind: .Invalid } }
+
+/// Resolves ordinary DOS syntax lexically. Verbatim DOS paths keep their component spelling.
+fn windows_destination(path: str) -> str needs { WinExtract } fails { bloorar.engine.Problem } {
+    if path.is_empty() || path.contains("\0") || path.starts_with("\\\\.\\") { fail invalid(path) }
+    if path.starts_with("\\\\?\\") { return path[4..].clone() }
+    if path.starts_with("\\\\") || path.starts_with("//") { fail invalid(path) }
+    let buffer = Vec.with_capacity<u16>(32768)
+    for _ in 0..32768 { buffer.push(0) }
+    let n = WinExtract.full_path(wide(path), 32768, mut buffer, 0).to_u64()
+    if n == 0 || n >= buffer.len() { fail invalid(path) }
+    std.utf16.utf16_to_utf8_strict(buffer[0..n]) catch { _ => fail invalid(path) }
+}
+
+fn windows_root(path: str) -> u64 needs { WinExtract } fails { bloorar.engine.Problem } {
+    if path.len() < 3 || path.byte(1) != ':' || path.byte(2) != 92 { fail invalid(path) }
+    let letter = path.byte(0)
+    if !((letter >= 65 && letter <= 90) || (letter >= 97 && letter <= 122)) { fail invalid(path) }
+    let drive = wide(path[0..3])
+    let kind = WinExtract.drive_type(drive)
+    if kind != 2 && kind != 3 { fail .DestinationVolume { path: path.clone() } } // Removable/local fixed volume.
+    // Resolve the volume GUID first. A DOS alias such as SUBST is not a volume mount.
+    let volume = Vec.with_capacity<u16>(64)
+    for _ in 0..64 { volume.push(0) }
+    if WinExtract.volume_name(drive, mut volume, 64) == 0 { fail .DestinationVolume { path: path.clone() } }
+    let handle = WinExtract.open_root(volume, DIR_ACCESS, SHARE_DIRECTORY, 0, 3, 0x02200000, 0)
+    if handle == INVALID_HANDLE { fail invalid(path) }
+    check_directory(handle, path)?
+    let fs: Vec<u16> = [0, 0, 0, 0, 0, 0, 0, 0]
+    if WinExtract.volume_info(handle, 0, 0, 0, 0, 0, mut fs, 8) == 0 || !fs[0..5].eq([78u16, 84, 70, 83, 0]) {
+        let _ = WinExtract.close_handle(handle)
+        fail .DestinationVolume { path: path.clone() }
+    }
+    handle
+}
+
+priv fn check_directory(handle: u64, label: str) needs { WinExtract } fails { bloorar.engine.Problem } {
+    let info: u64 = 0 // FILE_ATTRIBUTE_TAG_INFO, two DWORDs
+    if WinExtract.attributes(handle, 9, mut info, 8) == 0 || info.to_u32() & (REPARSE | DIRECTORY) != DIRECTORY {
+        let _ = WinExtract.close_handle(handle)
+        fail .Link { name: label.clone() }
+    }
+}
+
+priv fn nt_error(status: i32, label: str) -> bloorar.engine.Problem {
+    match status.to_u32() {
+        0xc000050b | 0x8000002d => .Link { name: label.clone() }
+        0xc0000035 => .Io { path: label.clone(), kind: .Exists }
+        _ => .WindowsOutput { path: label.clone(), code: status.to_u32() }
+    }
+}
+
+/// The only pointer embedded in the ABI is backed by this call's own process-heap allocation.
+priv fn relative_open(parent: u64, component: str, directory: bool, label: str) -> u64
+    needs { WinExtract } fails { bloorar.engine.Problem }
+{
+    let units = std.utf16.utf8_to_utf16(component)
+    if units.is_empty() || units.len() > 255 { fail invalid(label) }
+    let count = (units.len() * 2).to_u16()
+    let heap = WinExtract.process_heap()
+    let address = WinExtract.allocate(heap, 0, 16 + count.to_u64())
+    if address == 0 { fail invalid(label) }
+    defer { let _ = WinExtract.free(heap, 0, address) }
+
+    let arg = std.bytes.Bytes.with_capacity(16 + count.to_u64())
+    arg.push_u16_le(count)
+    arg.push_u16_le(count)
+    arg.push_u32_le(0)
+    arg.push_u64_le(address + 16)
+    for unit in units { arg.push_u16_le(unit) }
+    let _ = WinExtract.copy_bytes(address, arg.view_of(), arg.len())
+    let oa = ObjectAttributes { length: 48, root: parent, name: address, attributes: 0x1040, security: 0, quality: 0 }
+    // OBJ_DONT_REPARSE | OBJ_CASE_INSENSITIVE. FILE_OPEN_IF for dirs, FILE_CREATE for temps.
+    let handle: u64 = 0
+    let status = IoStatus { status: 0, information: 0 }
+    let result = WinExtract.open_child(mut handle, if directory { DIR_ACCESS } else { FILE_ACCESS }, oa, mut status, 0, 0,
+        if directory { SHARE_DIRECTORY } else { 0 }, if directory { 3 } else { 2 },
+        if directory { 0x21 } else { 0x60 }, 0, 0)
+    if result < 0 { fail nt_error(result, label) }
+    handle
+}
+
+fn windows_walk(mut held: WindowsDirs, first: u64, relative: str, label: str, p: Progress) -> u64
+    needs { WinExtract } fails { bloorar.engine.Problem }
+{
+    let parent = first
+    for part in relative.split("/") {
+        if part.is_empty() { continue }
+        check_stop(p)?
+        let child = relative_open(parent, part, true, label)?
+        check_directory(child, label)?
+        held.handles.push(child)
+        parent = child
+    }
+    parent
+}
+
+fn windows_temp(parent: u64, name: str, sequence: u64) -> WindowsOutput needs { WinExtract } fails { bloorar.engine.Problem } {
+    let temporary = ".bloorar-${WinExtract.process_id()}-${WinExtract.ticks()}-$sequence.tmp"
+    let handle = relative_open(parent, temporary, false, name)?
+    WindowsOutput { handle, temporary }
+}
+
+fn WindowsOutput.write(out: WindowsOutput, bytes: [u8], name: str) needs { WinExtract } fails { bloorar.engine.Problem } {
+    let written: u32 = 0
+    if WinExtract.write_file(out.handle, bytes, bytes.len().to_u32(), mut written, 0) == 0 || written.to_u64() != bytes.len() {
+        fail .Io { path: name.clone(), kind: .Other { code: WinExtract.last_error() } }
+    }
+}
+
+fn WindowsOutput.discard(move out: WindowsOutput) -> Option<bloorar.engine.Problem> needs { WinExtract } {
+    let WindowsOutput { handle, temporary } = move out
+    let status = IoStatus { status: 0, information: 0 }
+    let result = WinExtract.set_info(handle, mut status, b"\x01", 1, 13) // FileDispositionInformation
+    let _ = WinExtract.close_handle(handle)
+    if result < 0 { .Some(nt_error(result, temporary)) } else { .None }
+}
+
+fn WindowsOutput.finish(move out: WindowsOutput, leaf: str, label: str, timestamp: std.time.Timestamp, p: Progress)
+    needs { WinExtract } fails { bloorar.engine.Problem }
+{
+    let units = std.utf16.utf8_to_utf16(leaf)
+    let info = std.bytes.Bytes.with_capacity(24 + 2 * units.len())
+    info.push_u64_le(0) // ReplaceIfExists = FALSE plus x64 padding
+    info.push_u64_le(0) // RootDirectory = NULL: a simple name in the existing parent
+    info.push_u32_le((2 * units.len()).to_u32())
+    for unit in units { info.push_u16_le(unit) }
+    info.push_u32_le(0) // sizeof(FILE_RENAME_INFORMATION) includes trailing padding
+    let status = IoStatus { status: 0, information: 0 }
+    let ticks = (116_444_736_000_000_000 + timestamp.ns / 100).to_u64()
+    let _ = WinExtract.set_time(out.handle, 0, 0, mut ticks)
+    if p.stop.load(.Relaxed) {
+        if out.discard() is .Some(problem) { fail problem }
+        fail .Cancelled
+    }
+    let result = WinExtract.set_info(out.handle, mut status, info.view_of(), info.len().to_u32(), 10)
+    if result < 0 {
+        if out.discard() is .Some(problem) { fail problem }
+        fail nt_error(result, label)
+    }
+    let WindowsOutput { handle, temporary: _ } = move out
+    let _ = WinExtract.close_handle(handle)
+}

@@ -1,0 +1,116 @@
+/// Each Windows output is anchored to a chain of open, non-reparse directory handles.
+namespace bloorar.services
+
+priv struct Plan { entry: u64, path: str }
+
+pub fn extract(l: Listing, dest: str, how: Overwrite, p: Progress) -> Report
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, WinExtract } fails { bloorar.engine.Problem }
+{
+    if !(std.os.target() is .Windows) || how is .Replace { fail .ExtractionUnavailable }
+    check_stop(p)?
+    p.total.store(l.total(), .Relaxed)
+    let refused: Vec<bloorar.engine.Problem> = []
+    let plans = plan(l, mut refused, p)?
+    let path = windows_destination(dest)?
+    let root = windows_root(path)?
+    let held = WindowsDirs { handles: [root] }
+    defer { held.close() }
+    let relative = path[3..].clone().replace("\\", "/")
+    if !relative.is_empty() {
+        // Prevalidate all components before creating any part of the destination.
+        let trimmed = if relative.ends_with("/") { relative[0..relative.len() - 1] } else { relative }
+        let safe = bloorar.engine.safe_path(trimmed) catch { why => fail .Name { name: dest.clone(), why } }
+        if safe != trimmed { fail .Io { path: dest.clone(), kind: .Invalid } }
+    }
+    let anchor = windows_walk(mut held, root, relative, dest, p)?
+    let results = std.tasks.par_map_dynamic(plans, 1) { x => try extract_one(l, l.entries[x.entry], anchor, x, how, p) }
+    let report = collect(move results)
+    refused.append_move(move report.problems)
+    report.problems = move refused
+    if p.stop.load(.Relaxed) && !report.problems.any({ issue => issue is .Cancelled }) {
+        report.problems.push(.Cancelled)
+    }
+    report
+}
+
+/// Rejects archive-internal case and file/directory conflicts before opening the destination.
+priv fn plan(l: Listing, mut refused: Vec<bloorar.engine.Problem>, p: Progress) -> Vec<Plan>
+    fails { bloorar.engine.Problem }
+{
+    let names: Vec<(str, u64)> = []
+    let plans: Vec<Plan> = []
+    for i in 0..l.entries.len() {
+        check_stop(p)?
+        let e = l.entries[i]
+        if e.is_symlink { refused.push(.Link { name: e.name.clone() }); continue }
+        let rel = bloorar.engine.safe_path(e.name) catch { why => { refused.push(.Name { name: e.name.clone(), why }); continue } }
+        names.push((rel.upper(), plans.len()))
+        plans.push(Plan { entry: i, path: move rel })
+    }
+    names.sort()
+    for i in 0..names.len() {
+        check_stop(p)?
+        let key = names[i].0
+        let e = l.entries[plans[names[i].1].entry]
+        if i > 0 && names[i - 1].0 == key { fail .Duplicate { name: e.name.clone() } }
+        if !e.is_dir {
+            let prefix = "$key/"
+            let at = lower_bound(names, prefix)
+            if at < names.len() && names[at].0.starts_with(prefix) { fail .Duplicate { name: e.name.clone() } }
+        }
+    }
+    plans
+}
+
+priv fn lower_bound(names: Vec<(str, u64)>, key: str) -> u64 {
+    let lo: u64 = 0
+    let hi = names.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if std.bytes.cmp(names[mid].0, key) is .Less { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn extract_one(l: Listing, e: bloorar.engine.Entry, root: u64, x: Plan, how: Overwrite, p: Progress) -> Outcome
+    needs { std.sys.Fs, std.sys.Clock, WinExtract } fails { bloorar.engine.Problem }
+{
+    check_stop(p)?
+    let held = WindowsDirs { handles: [] }
+    defer { held.close() }
+    if e.is_dir {
+        decode(l, e, p, { _ => () })?
+        let _ = windows_walk(mut held, root, x.path, e.name, p)?
+        return .DirectoryReady
+    }
+    let dir = std.path.parent_view_in(.Posix, x.path) ?? ""
+    let parent = windows_walk(mut held, root, if dir == "." { "" } else { dir.to_owned() }, e.name, p)?
+    let out = windows_temp(parent, e.name, x.entry)?
+    decode(l, e, p, { bytes => out.write(bytes, e.name)? }) catch {
+        issue => {
+            if out.discard() is .Some(cleanup) { fail cleanup }
+            fail issue
+        }
+    }
+    let timestamp = modified(e)
+    out.finish(std.path.file_name_view_in(.Posix, x.path) ?? x.path, e.name, timestamp, p) catch {
+        bloorar.engine.Problem.Io { kind: .Exists, .. } if how is .Skip => return .Skipped
+        issue => fail issue
+    }
+    .Done { bytes: e.size }
+}
+
+priv fn modified(e: bloorar.engine.Entry) -> std.time.Timestamp needs { std.sys.Clock } {
+    let second: i64 = 1_000_000_000
+    if e.unix_time is .Some(t) { return std.time.Timestamp { ns: t * second } }
+    let date = e.dos_time >> 16
+    let time = (e.dos_time & 0xffff).to_i64()
+    let month = std.num.clamp<u32>((date >> 5) & 15, 1, 12).to_u8()
+    let day = std.num.clamp<u32>(date & 31, 1, 31).to_u8()
+    let days = std.time.days_from_civil(std.time.Date { year: 1980 + (date >> 9).to_i32(), month: std.time.Month(month), day: std.time.Day(day) })
+    let wall = days * 86_400 + (time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2
+    // MS-DOS stamps are local time: undo the zone offset in force at about that moment.
+    let there = std.time.local(std.time.Timestamp { ns: wall * second }) catch { std.sys.IoError { .. } => return std.time.Timestamp { ns: wall * second } }
+    let shown = std.time.days_from_civil(there.date) * 86_400 + there.time.hour.to_i64() * 3600 + there.time.minute.to_i64() * 60 + there.time.second.to_i64()
+    std.time.Timestamp { ns: (wall - (shown - wall)) * second }
+}

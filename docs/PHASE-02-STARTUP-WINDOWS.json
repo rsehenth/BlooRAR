@@ -1,0 +1,298 @@
+{
+  "before": {
+    "gui_bytes": 2468352,
+    "cli_bytes": 1028096,
+    "gui": [
+      {
+        "window_ms": 353.7188000045717,
+        "visible": {
+          "current_mib": 95.72265625,
+          "peak_mib": 95.72265625,
+          "private_commit_mib": 117.453125
+        },
+        "350ms": {
+          "current_mib": 136.3203125,
+          "peak_mib": 136.3203125,
+          "private_commit_mib": 179.078125
+        },
+        "2s": {
+          "current_mib": 136.3203125,
+          "peak_mib": 136.3203125,
+          "private_commit_mib": 179.078125
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 319.82699999934994,
+        "visible": {
+          "current_mib": 95.38671875,
+          "peak_mib": 95.38671875,
+          "private_commit_mib": 119.02734375
+        },
+        "350ms": {
+          "current_mib": 136.0546875,
+          "peak_mib": 136.0546875,
+          "private_commit_mib": 180.87890625
+        },
+        "2s": {
+          "current_mib": 136.0546875,
+          "peak_mib": 136.0546875,
+          "private_commit_mib": 180.87890625
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 360.4233000005479,
+        "visible": {
+          "current_mib": 95.63671875,
+          "peak_mib": 95.63671875,
+          "private_commit_mib": 119.375
+        },
+        "350ms": {
+          "current_mib": 135.87109375,
+          "peak_mib": 135.87109375,
+          "private_commit_mib": 179.09765625
+        },
+        "2s": {
+          "current_mib": 135.87109375,
+          "peak_mib": 135.87109375,
+          "private_commit_mib": 179.09765625
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 406.7360999979428,
+        "visible": {
+          "current_mib": 95.515625,
+          "peak_mib": 95.515625,
+          "private_commit_mib": 118.73046875
+        },
+        "350ms": {
+          "current_mib": 135.85546875,
+          "peak_mib": 135.85546875,
+          "private_commit_mib": 180.54296875
+        },
+        "2s": {
+          "current_mib": 135.85546875,
+          "peak_mib": 135.85546875,
+          "private_commit_mib": 180.54296875
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 383.0078000028152,
+        "visible": {
+          "current_mib": 96.05078125,
+          "peak_mib": 96.05078125,
+          "private_commit_mib": 120.84375
+        },
+        "350ms": {
+          "current_mib": 136.30859375,
+          "peak_mib": 136.30859375,
+          "private_commit_mib": 180.609375
+        },
+        "2s": {
+          "current_mib": 136.30859375,
+          "peak_mib": 136.30859375,
+          "private_commit_mib": 180.609375
+        },
+        "exit_code": 0
+      }
+    ],
+    "cli": [
+      {
+        "wall_ms": 31.515000002400484,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.4765625
+      },
+      {
+        "wall_ms": 45.80279999936465,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.4609375
+      },
+      {
+        "wall_ms": 21.754999994300306,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.4375
+      },
+      {
+        "wall_ms": 34.711200001765974,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.46875
+      },
+      {
+        "wall_ms": 46.03379999753088,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.4609375
+      },
+      {
+        "wall_ms": 52.7899000007892,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.47265625
+      },
+      {
+        "wall_ms": 36.10929999558721,
+        "cpu_ms": 31.25,
+        "peak_mib": 5.47265625
+      },
+      {
+        "wall_ms": 42.665700006182306,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.46484375
+      },
+      {
+        "wall_ms": 20.573900001181755,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.47265625
+      }
+    ]
+  },
+  "after": {
+    "gui_bytes": 2791424,
+    "cli_bytes": 1028096,
+    "gui": [
+      {
+        "window_ms": 345.06140000303276,
+        "visible": {
+          "current_mib": 96.796875,
+          "peak_mib": 96.796875,
+          "private_commit_mib": 126.328125
+        },
+        "350ms": {
+          "current_mib": 139.59765625,
+          "peak_mib": 139.59765625,
+          "private_commit_mib": 222.39453125
+        },
+        "2s": {
+          "current_mib": 139.59765625,
+          "peak_mib": 139.59765625,
+          "private_commit_mib": 222.39453125
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 406.5231999993557,
+        "visible": {
+          "current_mib": 96.9375,
+          "peak_mib": 96.9375,
+          "private_commit_mib": 123.765625
+        },
+        "350ms": {
+          "current_mib": 139.734375,
+          "peak_mib": 139.734375,
+          "private_commit_mib": 220.08984375
+        },
+        "2s": {
+          "current_mib": 139.734375,
+          "peak_mib": 139.734375,
+          "private_commit_mib": 220.08984375
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 425.0093000009656,
+        "visible": {
+          "current_mib": 97.328125,
+          "peak_mib": 97.328125,
+          "private_commit_mib": 125.63671875
+        },
+        "350ms": {
+          "current_mib": 139.703125,
+          "peak_mib": 139.703125,
+          "private_commit_mib": 221.8984375
+        },
+        "2s": {
+          "current_mib": 139.703125,
+          "peak_mib": 139.703125,
+          "private_commit_mib": 221.8984375
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 433.954400003131,
+        "visible": {
+          "current_mib": 97.0625,
+          "peak_mib": 97.0625,
+          "private_commit_mib": 126.83203125
+        },
+        "350ms": {
+          "current_mib": 139.765625,
+          "peak_mib": 139.765625,
+          "private_commit_mib": 222.99609375
+        },
+        "2s": {
+          "current_mib": 139.765625,
+          "peak_mib": 139.765625,
+          "private_commit_mib": 222.99609375
+        },
+        "exit_code": 0
+      },
+      {
+        "window_ms": 391.2116999999853,
+        "visible": {
+          "current_mib": 96.9296875,
+          "peak_mib": 96.9296875,
+          "private_commit_mib": 126.34765625
+        },
+        "350ms": {
+          "current_mib": 139.6875,
+          "peak_mib": 139.6875,
+          "private_commit_mib": 222.40625
+        },
+        "2s": {
+          "current_mib": 139.6875,
+          "peak_mib": 139.6875,
+          "private_commit_mib": 222.40625
+        },
+        "exit_code": 0
+      }
+    ],
+    "cli": [
+      {
+        "wall_ms": 32.804399997985456,
+        "cpu_ms": 31.25,
+        "peak_mib": 5.46875
+      },
+      {
+        "wall_ms": 37.08899999764981,
+        "cpu_ms": 31.25,
+        "peak_mib": 5.46484375
+      },
+      {
+        "wall_ms": 44.63920000125654,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.47265625
+      },
+      {
+        "wall_ms": 35.3121000007377,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.46484375
+      },
+      {
+        "wall_ms": 62.44239999796264,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.46484375
+      },
+      {
+        "wall_ms": 25.497999995423015,
+        "cpu_ms": 15.625,
+        "peak_mib": 5.47265625
+      },
+      {
+        "wall_ms": 38.66490000655176,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.45703125
+      },
+      {
+        "wall_ms": 22.081399998569395,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.4609375
+      },
+      {
+        "wall_ms": 30.70609999849694,
+        "cpu_ms": 0.0,
+        "peak_mib": 5.46875
+      }
+    ]
+  }
+}
