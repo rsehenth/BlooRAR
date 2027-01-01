@@ -19,6 +19,7 @@ struct IoStatus { status: u64, information: u64 }
 @target(os: "windows")
 pub shareable extern service WinExtract {
     fn full_path(@ptr path: [u16], capacity: u32, @ptr mut buffer: [u16], file_part: u64) -> u32 = "GetFullPathNameW"
+    fn final_path(handle: u64, @ptr mut buffer: [u16], capacity: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW"
     fn volume_name(@ptr drive: [u16], @ptr mut buffer: [u16], capacity: u32) -> i32 = "GetVolumeNameForVolumeMountPointW"
     fn volume_info(handle: u64, name: u64, name_size: u32, serial: u64, max_component: u64,
         system_flags: u64, @ptr mut fs: [u16], fs_size: u32) -> i32 = "GetVolumeInformationByHandleW"

@@ -1,0 +1,301 @@
+/// Password-protected RAR data. Windows CNG does all the cryptography; this file follows the
+/// format's rules for keys, IVs and checksums. See docs/PHASE-04C.md.
+namespace bloorar.services
+
+/// CNG through its pseudo-handles (Windows 10 and later), which need no opening or closing.
+@target(os: "windows")
+pub shareable extern service WinCrypt {
+    fn derive(prf: u64, @ptr password: [u8], password_len: u32, @ptr salt: [u8], salt_len: u32, rounds: u64,
+        @ptr mut out: [u8], out_len: u32, flags: u32) -> i32 = "BCryptDeriveKeyPBKDF2"
+    fn hash(alg: u64, @ptr secret: Option<[u8]>, secret_len: u32, @ptr input: [u8], input_len: u32, @ptr mut out: [u8], out_len: u32) -> i32 = "BCryptHash"
+    fn new_key(alg: u64, mut key: u64, object: u64, object_len: u32, @ptr secret: [u8], secret_len: u32, flags: u32) -> i32 = "BCryptGenerateSymmetricKey"
+    /// CNG mutates the IV buffer. Its resulting value is not used.
+    fn decrypt(key: u64, @ptr input: [u8], input_len: u32, padding: u64, @ptr mut iv: [u8], iv_len: u32,
+        @ptr mut out: [u8], out_len: u32, mut done: u32, flags: u32) -> i32 = "BCryptDecrypt"
+    fn destroy_key(key: u64) -> i32 = "BCryptDestroyKey"
+    fn new_hash(alg: u64, mut hash: u64, object: u64, object_len: u32, secret: u64, secret_len: u32, flags: u32) -> i32 = "BCryptCreateHash"
+    fn hash_more(hash: u64, @ptr input: [u8], input_len: u32, flags: u32) -> i32 = "BCryptHashData"
+    fn copy_hash(hash: u64, mut copy: u64, object: u64, object_len: u32, flags: u32) -> i32 = "BCryptDuplicateHash"
+    fn end_hash(hash: u64, @ptr mut out: [u8], out_len: u32, flags: u32) -> i32 = "BCryptFinishHash"
+    fn destroy_hash(hash: u64) -> i32 = "BCryptDestroyHash"
+}
+
+const SHA1: u64 = 0x31
+const SHA256: u64 = 0x41
+const HMAC_SHA256: u64 = 0xb1
+const AES_CBC: u64 = 0x1a1
+const BLOCK: u64 = 16
+
+/// The most repetitions one derivation may ask for, as a power of two. RAR writes 15 and accepts 24.
+const ROUNDS_MAX: u8 = 20
+/// Repetitions one job may add up to, about ten seconds, and one listing, which cannot be cancelled.
+const JOB_ROUNDS: u64 = 67_108_864
+const LIST_ROUNDS: u64 = 16_777_216
+/// What even the cheapest derivation counts as, so that a job also keeps few keys. About the time of a
+/// RAR 4 one.
+const KEY_ROUNDS_MIN: u64 = 65_536
+/// RAR uses no more of a password than this, in UTF-16 units, and ignores the rest without a word.
+const PASSWORD_MAX: u64 = 127
+/// With the salt these fill one SHA-1 block. Beyond it old RAR changes the password while hashing it,
+/// which no standard SHA-1 does.
+const OLD_PASSWORD_MAX: u64 = 28
+/// RAR 4 always hashes password, salt and a counter this often, and takes an IV byte every so many.
+const OLD_ROUNDS: u64 = 262_144
+const OLD_IV_STEP: u64 = 16_384
+
+@derive(Copy, Eq)
+priv enum KeyState { Right, Wrong, Unknown }
+
+priv struct RarKey {
+    lock: bloorar.engine.RarLock
+    state: KeyState = .Unknown
+    aes: std.bytes.Bytes
+    mac: std.bytes.Bytes
+    /// RAR 4 only: derived too.
+    iv: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// The keys of one job. The password is only lent to it, and `close` wipes what came from it.
+linear struct RarKeys {
+    keys: Vec<RarKey> = []
+    left: u64
+}
+
+fn RarKeys.new(rounds: u64) -> RarKeys { RarKeys { left: rounds } }
+
+fn RarKeys.close(move k: RarKeys) {
+    let RarKeys { keys, .. } = move k
+    for key in mut keys { key.aes.zeroize(); key.mac.zeroize(); key.iv.zeroize() }
+}
+
+priv fn RarKeys.find(k: RarKeys, lock: bloorar.engine.RarLock) -> Option<u64> {
+    // Neighbours nearly always share one lock, and the latest is the likeliest.
+    for n in 0..k.keys.len() { if k.keys[k.keys.len() - 1 - n].lock == lock { return .Some(k.keys.len() - 1 - n) } }
+    .None
+}
+
+/// Derives the keys of a lock once. The check value comes first, so a wrong password costs one derivation.
+fn RarKeys.add(mut k: RarKeys, lock: bloorar.engine.RarLock, password: [u8], path: str, p: Progress) -> u64
+    needs { WinCrypt } fails { bloorar.engine.Problem }
+{
+    if k.find(lock) is .Some(at) { return at }
+    if password.is_empty() { fail .PasswordNeeded { path: path.clone() } }
+    let units = utf16_len(password)
+    if lock.old && units > OLD_PASSWORD_MAX { fail .LongPassword { path: path.clone() } }
+    if units == 0 || units > PASSWORD_MAX { fail .BadPassword }
+    if lock.rounds > ROUNDS_MAX { fail .KeyCost { path: path.clone() } }
+    let rounds = 1u64 << lock.rounds
+    let cost = if lock.old { KEY_ROUNDS_MIN } else { std.num.max<u64>(3 * rounds, KEY_ROUNDS_MIN) }
+    if cost > k.left { fail .KeyCost { path: path.clone() } }
+    k.left -= cost
+    check_stop(p)?
+    if lock.old {
+        let key = RarKey { lock: lock.clone(), aes: std.bytes.Bytes.zeroed(16), mac: std.bytes.Bytes.new(), iv: std.bytes.Bytes.zeroed(BLOCK) }
+        derive_old(password, lock.salt, mut key.aes, mut key.iv) catch {
+            e => { key.aes.zeroize(); key.iv.zeroize(); fail e }
+        }
+        k.keys.push(move key)
+        return k.keys.len() - 1
+    }
+    let key = RarKey { lock: lock.clone(), aes: std.bytes.Bytes.zeroed(32), mac: std.bytes.Bytes.zeroed(32) }
+    if lock.check.len() == 12 {
+        let full = std.bytes.Bytes.zeroed(32)
+        defer { full.zeroize() }
+        derive(password, lock.salt, rounds + 32, mut full)?
+        // Folded to eight bytes.
+        let short: u64 = 0
+        for i in 0..32u64 { short ^= full.view_of()[i].to_u64() << ((i & 7) * 8).to_u32() }
+        let stored: u64 = 0
+        for i in 0..8u64 { stored |= lock.check[i].to_u64() << (i * 8).to_u32() }
+        let sum = std.bytes.Bytes.zeroed(32)
+        ok(WinCrypt.hash(SHA256, .None, 0, lock.check.view_of()[0..8], 8, mut sum, 32))?
+        // A check value that fails its own checksum proves nothing about the password.
+        if sum.view_of()[0..4] == lock.check.view_of()[8..12] {
+            key.state = if short == stored { .Right } else { .Wrong }
+        }
+    }
+    if !(key.state is .Wrong) {
+        try {
+            check_stop(p)?
+            derive(password, lock.salt, rounds, mut key.aes)?
+            check_stop(p)?
+            derive(password, lock.salt, rounds + 16, mut key.mac)?
+        } catch { e => { key.aes.zeroize(); key.mac.zeroize(); fail e } }
+    }
+    k.keys.push(move key)
+    k.keys.len() - 1
+}
+
+priv fn derive(password: [u8], salt: [u8], rounds: u64, mut out: std.bytes.Bytes) needs { WinCrypt } fails { bloorar.engine.Problem } {
+    ok(WinCrypt.derive(HMAC_SHA256, password, password.len().to_u32(), salt, salt.len().to_u32(), rounds, mut out.slice_mut(0, 32), 32, 0))?
+}
+
+/// The RAR 4 key: SHA-1 over password, salt and a counter, again and again. The password must have
+/// been checked.
+priv fn derive_old(password: [u8], salt: [u8], mut aes: std.bytes.Bytes, mut iv: std.bytes.Bytes) needs { WinCrypt } fails { bloorar.engine.Problem } {
+    // Sized up front, because growing would leave copies of the password behind.
+    let one = std.bytes.Bytes.with_capacity(2 * OLD_PASSWORD_MAX + 8 + 3)
+    defer { one.zeroize() }
+    let at: u64 = 0
+    while at < password.len() {
+        let c = std.bytes.decode_utf8_at(password, at) catch { std.Malformed { .. } => fail .BadPassword }
+        let cp: u32 = c.c
+        if cp >= 0x10000 {
+            one.push_u16_le((0xd800 + ((cp - 0x10000) >> 10)).to_u16())
+            one.push_u16_le((0xdc00 + ((cp - 0x10000) & 0x3ff)).to_u16())
+        } else { one.push_u16_le(cp.to_u16()) }
+        at += c.len
+    }
+    one.push_bytes(salt)
+    one.push_u24_le(0)
+    let size = one.len()
+    let many: u64 = 256
+    let block = std.bytes.Bytes.with_capacity(size * many)
+    defer { block.zeroize() }
+    for _ in 0..many { block.push_bytes(one.view_of()) }
+
+    let digest = std.bytes.Bytes.zeroed(20)
+    defer { digest.zeroize() }
+    let hash: u64 = 0
+    ok(WinCrypt.new_hash(SHA1, mut hash, 0, 0, 0, 0, 0))?
+    defer { let _ = WinCrypt.destroy_hash(hash) }
+    let n: u64 = 0
+    while n < OLD_ROUNDS {
+        let bytes = block.slice_mut(0, size * many)
+        for i in 0..many {
+            let end = (i + 1) * size
+            bytes[end - 3] = ((n + i) & 0xff).to_u8()
+            bytes[end - 2] = (((n + i) >> 8) & 0xff).to_u8()
+            bytes[end - 1] = ((n + i) >> 16).to_u8()
+        }
+        let done: u64 = 0
+        if n % OLD_IV_STEP == 0 {
+            ok(WinCrypt.hash_more(hash, block.view_of()[0..size], size.to_u32(), 0))?
+            done = size
+            let copy: u64 = 0
+            ok(WinCrypt.copy_hash(hash, mut copy, 0, 0, 0))?
+            let status = WinCrypt.end_hash(copy, mut digest.slice_mut(0, 20), 20, 0)
+            let _ = WinCrypt.destroy_hash(copy)
+            ok(status)?
+            let out = iv.slice_mut(0, BLOCK)
+            out[n / OLD_IV_STEP] = digest.view_of()[19]
+        }
+        ok(WinCrypt.hash_more(hash, block.view_of()[done..], (block.len() - done).to_u32(), 0))?
+        n += many
+    }
+    ok(WinCrypt.end_hash(hash, mut digest.slice_mut(0, 20), 20, 0))?
+    // Four words, each stored the other way around.
+    let out = aes.slice_mut(0, 16)
+    for i in 0..16u64 { out[i] = digest.view_of()[i ^ 3] }
+}
+
+priv fn ok(status: i32) fails { bloorar.engine.Problem } { if status < 0 { fail .Crypto { code: status.to_u32() } } }
+
+/// The length of a password as RAR counts it. Zero when it is not text.
+priv fn utf16_len(password: [u8]) -> u64 {
+    if !std.bytes.is_valid_utf8(password) { return 0 }
+    let units: u64 = 0
+    for b in password { if b & 0xc0 != 0x80 { units += if b >= 0xf0 { 2 } else { 1 } } }
+    units
+}
+
+/// Derives every key the wanted entries need before any of them is decoded or written. Fails when
+/// the password opens none of them.
+fn unlock(l: Listing, wanted: Vec<bool>, password: [u8], p: Progress) -> RarKeys needs { WinCrypt } fails { bloorar.engine.Problem } {
+    let k = RarKeys.new(JOB_ROUNDS)
+    try {
+        let right = false
+        for i in 0..wanted.len() {
+            check_stop(p)?
+            if wanted[i] && l.rar[i].lock is .Some(lock) {
+                let at = k.add(lock, password, l.path, p)?
+                if !(k.keys[at].state is .Wrong) { right = true }
+            }
+        }
+        if !k.keys.is_empty() && !right { fail bloorar.engine.Problem.WrongPassword { path: l.path.clone() } }
+    } catch { e => { k.close(); fail e } }
+    k
+}
+
+/// The key of an entry, or `.None` when it is not encrypted.
+fn RarKeys.of(k: RarKeys, l: Listing, i: u64) -> Option<u64> fails { bloorar.engine.Problem } {
+    let e = l.entries[i]
+    if !e.is_encrypted() { return .None }
+    let .Some(lock) = l.rar[i].lock else { fail .Encrypted { name: e.name.clone() } }
+    let .Some(at) = k.find(lock) else { fail .Encrypted { name: e.name.clone() } }
+    if k.keys[at].state is .Wrong { fail .OtherPassword { name: e.name.clone() } }
+    .Some(at)
+}
+
+/// The checksum as the archive stores it: keyed for entries that say so.
+fn RarKeys.crc(k: RarKeys, at: Option<u64>, keyed: bool, crc: u32) -> u32 needs { WinCrypt } fails { bloorar.engine.Problem } {
+    let .Some(n) = at else { return crc }
+    if !keyed { return crc }
+    let plain = std.bytes.Bytes.new()
+    plain.push_u32_le(crc)
+    let mac = k.mac(n, plain)?
+    let out: u32 = 0
+    for i in 0..32u64 { out ^= mac[i].to_u32() << ((i & 3) * 8).to_u32() }
+    out
+}
+
+fn RarKeys.blake(k: RarKeys, at: Option<u64>, keyed: bool, move sum: Vec<u8>) -> Vec<u8> needs { WinCrypt } fails { bloorar.engine.Problem } {
+    if at is .Some(n) && keyed { k.mac(n, sum)? } else { sum }
+}
+
+priv fn RarKeys.mac(k: RarKeys, n: u64, sum: [u8]) -> Vec<u8> needs { WinCrypt } fails { bloorar.engine.Problem } {
+    let out = std.bytes.Bytes.zeroed(32)
+    ok(WinCrypt.hash(HMAC_SHA256, .Some(k.keys[n].mac.view_of()), 32, sum, sum.len().to_u32(), mut out.slice_mut(0, 32), 32))?
+    out.into_vec()
+}
+
+/// One encrypted stream: a CNG key handle, the block it goes on from, and bytes short of a block.
+linear struct Cipher {
+    /// Zero when there is nothing to decrypt.
+    handle: u64
+    iv: std.bytes.Bytes
+    rest: std.bytes.Bytes
+}
+
+fn Cipher.none() -> Cipher { Cipher { handle: 0, iv: std.bytes.Bytes.new(), rest: std.bytes.Bytes.new() } }
+
+/// `iv` is the one stored with the data. RAR 4 stores none.
+fn Cipher.new(k: RarKeys, n: u64, iv: [u8]) -> Cipher needs { WinCrypt } fails { bloorar.engine.Problem } {
+    let handle: u64 = 0
+    ok(WinCrypt.new_key(AES_CBC, mut handle, 0, 0, k.keys[n].aes.view_of(), k.keys[n].aes.len().to_u32(), 0))?
+    let start = std.bytes.Bytes.new()
+    start.push_bytes(if k.keys[n].lock.old { k.keys[n].iv.view_of() } else { iv })
+    Cipher { handle, iv: move start, rest: std.bytes.Bytes.new() }
+}
+
+fn Cipher.close(move c: Cipher) needs { WinCrypt } {
+    let Cipher { handle, iv, rest: _rest } = move c
+    iv.zeroize()
+    if handle != 0 { let _ = WinCrypt.destroy_key(handle) }
+}
+
+/// Starts over at another IV, as each encrypted header does.
+fn Cipher.restart(mut c: Cipher, iv: [u8]) {
+    c.iv.clear()
+    c.iv.push_bytes(iv)
+    c.rest.clear()
+}
+
+/// Replaces `data` with what its whole blocks decrypt to, and keeps the rest for the next call.
+fn Cipher.open(mut c: Cipher, mut data: std.bytes.Bytes) needs { WinCrypt } fails { bloorar.engine.Problem } {
+    c.rest.push_bytes(data.view_of())
+    let whole = c.rest.len() / BLOCK * BLOCK
+    data.clear()
+    if whole == 0 { return }
+    data.resize(whole, 0)
+    let done: u32 = 0
+    ok(WinCrypt.decrypt(c.handle, c.rest.view_of()[0..whole], whole.to_u32(), 0, mut c.iv.slice_mut(0, BLOCK), 16,
+        mut data.slice_mut(0, whole), whole.to_u32(), mut done, 0))?
+    if done.to_u64() != whole { fail .Crypto { code: 0xc000_003e } } // STATUS_DATA_ERROR
+    // CBC uses the previous ciphertext block (SP 800-38A, section 6.2).
+    c.iv.clear()
+    c.iv.push_bytes(c.rest.view_of()[whole - BLOCK..whole])
+    let left = c.rest.view_of()[whole..].to_vec()
+    c.rest.clear()
+    c.rest.push_bytes(left)
+}

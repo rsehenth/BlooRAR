@@ -3,11 +3,15 @@ namespace bloorar.gui
 
 const ROW_H: f32 = 30.0
 const MENU_H: f32 = 32.0
+/// Window surface per theme as 0xRRGGBB. The native title bar is tinted with the same value.
+const WINDOW_LIGHT: u32 = 0xf6f3f2
+const WINDOW_DARK: u32 = 0x26252b
 const TOOL_H: f32 = 56.0
 const PATH_H: f32 = 46.0
 const HEAD_H: f32 = 30.0
 const STATUS_H: f32 = 28.0
 const BANNER_H: f32 = 76.0
+const OP_LINK_H: f32 = 42.0
 const DETAILS_W: f32 = 248.0
 const BAR_W: f32 = 12.0
 
@@ -74,11 +78,11 @@ fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
 fn palette(light: bool) -> Palette {
     if light {
-        Palette { window: rgb(0xf6f3f2), list: rgb(0xffffff), border: rgb(0xded8d7), field_edge: rgb(0x8a8288), ink: rgb(0x1e1d22), muted: rgb(0x5d5861),
+        Palette { window: rgb(WINDOW_LIGHT), list: rgb(0xffffff), border: rgb(0xded8d7), field_edge: rgb(0x8a8288), ink: rgb(0x1e1d22), muted: rgb(0x5d5861),
             accent: rgb(0x7a1230), fill: rgb(0x7a1230), fill_hover: rgb(0x961a3d), on_fill: rgb(0xffffff), hover: rgb(0xeee6e7),
             folder: rgb(0xb57d0c), ok: rgb(0x1c6b42), danger: rgb(0xa8201a), scrim: ui.Color.from_rgb(0x1e1d22, 0.45) }
     } else {
-        Palette { window: rgb(0x26252b), list: rgb(0x1c1b20), border: rgb(0x3d3b45), field_edge: rgb(0x75727f), ink: rgb(0xeeecf0), muted: rgb(0xb2adb9),
+        Palette { window: rgb(WINDOW_DARK), list: rgb(0x1c1b20), border: rgb(0x3d3b45), field_edge: rgb(0x75727f), ink: rgb(0xeeecf0), muted: rgb(0xb2adb9),
             accent: rgb(0xf087a0), fill: rgb(0x99203f), fill_hover: rgb(0xb02a4d), on_fill: rgb(0xffffff), hover: rgb(0x34323a),
             folder: rgb(0xe3b04b), ok: rgb(0x7fd1a6), danger: rgb(0xff8f85), scrim: ui.Color.from_rgb(0x000000, 0.6) }
     }
@@ -130,8 +134,12 @@ fn fit(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> str {
     "${text[0..text.floor_char_boundary(low)]}…"
 }
 
+/// New ZIP shows the notice itself, next to the sources it is about.
+fn notice_in_banner(s: State) -> bool { s.notice.is_some() && !(s.dialog is .New) }
+
 fn list_height(s: State) -> f32 {
-    let banner = if s.outcome.is_some() || s.picker_error.is_some() { BANNER_H } else { 0.0 }
+    let banner = if notice_in_banner(s) { BANNER_H } else if s.operation_open { OP_LINK_H + 1.0 }
+        else if s.outcome.is_some() || s.picker_error.is_some() { BANNER_H } else { 0.0 }
     s.vh - MENU_H - TOOL_H - PATH_H - HEAD_H - STATUS_H - banner - 3.0
 }
 
@@ -163,7 +171,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if !(s.menu is .Closed) { menu_overlay(mut v, s, p) }
         if !(s.dialog is .None) { dialog_overlay(mut v, s, p) }
-        if s.busy is .Creating | .Verifying | .Extracting { progress_overlay(mut v, s, p) }
     }
     if s.menu is .Closed && s.dialog is .None && s.busy is .Idle { shortcuts(mut v, s) }
 }
@@ -176,20 +183,26 @@ fn shortcuts(mut v: ui.View<Msg>, s: State) {
     ctrl(mut v, 108, .Show { dialog: .OpenPath }) // L
     ctrl(mut v, 110, .Show { dialog: .New }) // N
     if s.path.is_empty() { return }
-    ctrl(mut v, 101, .Show { dialog: .Extract }) // E
+    ctrl(mut v, 101, .ShowExtract { only: false }) // E
+    v.key(.Char { ch: 101 }, ui.Mods { cmd: true, shift: true }, .ShowExtract { only: true })
+    ctrl(mut v, 97, .SelectAll) // A
     ctrl(mut v, 116, .Verify) // T
     ctrl(mut v, 102, .FocusSearch) // F
     let page = page_rows(s)
-    v.key(.Up, ui.Mods {}, .Step { by: 1, back: true })
-    v.key(.Down, ui.Mods {}, .Step { by: 1, back: false })
-    v.key(.PageUp, ui.Mods {}, .Step { by: page, back: true })
-    v.key(.PageDown, ui.Mods {}, .Step { by: page, back: false })
-    v.key(.Home, ui.Mods {}, .Home)
-    v.key(.End, ui.Mods {}, .End)
+    // Shift extends the selection and Ctrl only moves the cursor.
+    for (mods, how) in [(ui.Mods {}, Pick.Only), (ui.Mods { shift: true }, Pick.Range), (ui.Mods { cmd: true }, Pick.Move)] {
+        v.key(.Up, mods, .Step { by: 1, back: true, how })
+        v.key(.Down, mods, .Step { by: 1, back: false, how })
+        v.key(.PageUp, mods, .Step { by: page, back: true, how })
+        v.key(.PageDown, mods, .Step { by: page, back: false, how })
+        v.key(.Home, mods, .Home { how })
+        v.key(.End, mods, .End { how })
+    }
     v.key(.Backspace, ui.Mods {}, .ParentFolder)
     v.key(.Left, ui.Mods { opt: true }, .Back)
     v.key(.Right, ui.Mods { opt: true }, .Forward)
     if !s.search.value.is_empty() { v.key(.Escape, ui.Mods {}, .ClearSearch) }
+    else if s.picked > 0 { v.key(.Escape, ui.Mods {}, .ClearSelection) }
 }
 
 fn menu_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
@@ -197,6 +210,7 @@ fn menu_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
     v.row("menus", ui.Box { w: .Fill, h: .Fixed { pt: MENU_H }, gap: 2.0, align: .Center, style: bar }) { mut v =>
         let style = ghost(mut v, p, p.window)
         v.button_box("file", tr(s, "File", "Arquivo"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .File })
+        v.button_box("edit", tr(s, "Edit", "Editar"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .Edit })
         v.button_box("view", tr(s, "View", "Exibir"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .View })
         v.button_box("help", tr(s, "Help", "Ajuda"), .Fixed { pt: 76.0 }, .Fixed { pt: 26.0 }, style, .Menu { which: .Help })
     }
@@ -228,7 +242,7 @@ fn toolbar(mut v: ui.View<Msg>, s: State, p: Palette) {
         let check: Option<ui.ImageId> = if art is .Some(a) { .Some(a.verify[shade]) } else { .None }
         tool(mut v, p, "new", tr(s, "New ZIP", "Novo ZIP"), add, "plus", true, .Show { dialog: .New })
         tool(mut v, p, "open", tr(s, "Open", "Abrir"), .None, "folder", true, .Pick { picker: .Zip })
-        tool(mut v, p, "extract", tr(s, "Extract", "Extrair"), out, "square.and.arrow.down", has_zip, .Show { dialog: .Extract })
+        tool(mut v, p, "extract", tr(s, "Extract", "Extrair"), out, "square.and.arrow.down", has_zip, .ShowExtract { only: s.picked > 0 })
         tool(mut v, p, "verify", tr(s, "Verify", "Verificar"), check, "checkmark.circle", has_zip, .Verify)
     }
 }
@@ -305,13 +319,13 @@ fn welcome(mut v: ui.View<Msg>, s: State, p: Palette) {
         if s.art is .Some(a) { v.image("logo", ui.Size { w: 96.0, h: 96.0 }, a.logo) }
         let title = strong(mut v, p.ink, 20.0)
         let note = text_style(mut v, p.muted, 13.0)
-        v.text("title", tr(s, "Open a ZIP archive", "Abra um arquivo ZIP"), title)
-        v.text("note", tr(s, "See what is inside, verify it, extract it, or create a new one.",
-            "Veja o conteúdo, verifique, extraia ou crie um novo."), note)
+        v.text("title", tr(s, "Open a ZIP or RAR archive", "Abra um arquivo ZIP ou RAR"), title)
+        v.text("note", tr(s, "See what is inside, verify it, extract it, or create a new ZIP.",
+            "Veja o conteúdo, verifique, extraia ou crie um novo ZIP."), note)
         v.row("buttons", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
             let main = primary(mut v, p)
             let other = secondary(mut v, p)
-            v.button_styled("choose", tr(s, "Open ZIP…", "Abrir ZIP…"), main, .Pick { picker: .Zip })
+            v.button_styled("choose", tr(s, "Open archive…", "Abrir arquivo…"), main, .Pick { picker: .Zip })
             v.button_styled("create", tr(s, "New ZIP…", "Novo ZIP…"), other, .Show { dialog: .New })
             v.button_styled("typed", tr(s, "Open by path…", "Abrir por caminho…"), other, .Show { dialog: .OpenPath })
         }
@@ -352,7 +366,7 @@ fn table(mut v: ui.View<Msg>, s: State, p: Palette) {
             let note = text_style(mut v, p.muted, 14.0)
             let text = if s.busy is .Opening { tr(s, "Opening the archive…", "Abrindo o arquivo…") }
                 else if !s.search.value.trim().is_empty() { tr(s, "No names match this search.", "Nenhum nome corresponde à busca.") }
-                else if s.tree.items.is_empty() { tr(s, "This ZIP is empty.", "Este ZIP está vazio.") }
+                else if s.tree.items.is_empty() { tr(s, "This archive is empty.", "Este arquivo está vazio.") }
                 else { tr(s, "This folder is empty.", "Esta pasta está vazia.") }
             v.col("empty", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v => v.text("text", text, note) }
         } else {
@@ -375,7 +389,7 @@ fn rows(mut v: ui.View<Msg>, s: State, p: Palette, c: Columns) {
     v.col("rows", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         for row in s.top..end {
             let item = s.tree.items[s.rows[row]]
-            let selected = if s.selected is .Some(at) { at == row } else { false }
+            let selected = s.picks[s.rows[row]]
             let ink = if selected { p.on_fill } else { p.ink }
             let body = v.style(ui.Style { bg: if selected { .Some(p.fill) } else { .None },
                 hover_bg: .Some(if selected { p.fill } else { p.hover }), border: .Some(ui.Color.clear()), border_w: 1.0,
@@ -402,15 +416,25 @@ fn rows(mut v: ui.View<Msg>, s: State, p: Palette, c: Columns) {
             }
             if c.date { v.text_box("date", format_time(item.time, s.lang), .Fixed { pt: 134.0 }, .Hug, left) }
             v.end(move g)
-            v.on_click(.Select { row })
+            v.on_click(.Select { row, how: .Only })
+            v.on_key(.Space, ui.Mods { cmd: true }, .Select { row, how: .Toggle })
             v.on_key(.Enter, ui.Mods {}, .Activate { row })
-            v.on_input_masked(ui.InputMask.of(.Down), { move e =>
+            let held = s.press.is_some()
+            v.on_input_masked(ui.InputMask.of(.Down).union(ui.InputMask.of(.Move)).union(ui.InputMask.of(.Up)).union(ui.InputMask.of(.Cancel)), { move e =>
                 match e.kind {
+                    .Down { button: .Left, .. } if e.mods.shift => .Send(Msg.Select { row, how: .Range })
+                    .Down { button: .Left, .. } if e.mods.cmd => .Send(Msg.Select { row, how: .Toggle })
                     .Down { clicks, .. } if clicks >= 2 => .Send(Msg.Activate { row })
+                    .Down { button: .Left, .. } => .Send(Msg.Press { row, x: e.x, y: e.y })
+                    .Move if held => .Send(Msg.Pull { x: e.x, y: e.y })
+                    .Up { .. } if held => .Send(Msg.Release { row })
+                    .Cancel if held => .Send(Msg.PressLost)
                     _ => .Pass
                 }
             })
-            v.describe_label(item.name)
+            v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            // The pinned UI Automation provider reports neither this flag nor a radio button's state, so names say it.
+            v.describe_label(if selected { "${item.name}, ${tr(s, "selected", "selecionado")}" } else { item.name.clone() })
         }
     }
     scrollbar(mut v, s, p)
@@ -488,7 +512,10 @@ fn details(mut v: ui.View<Msg>, s: State, p: Palette) {
         fact(mut v, p, "packed", tr(s, "Compressed size", "Tamanho compactado"), format_size(s.tree.packed, s.lang))
         fact(mut v, p, "ratio", tr(s, "Space saved", "Taxa de compressão"), ratio(s.tree.size, s.tree.packed, s.lang))
         fact(mut v, p, "files", tr(s, "Files", "Arquivos"), "${s.tree.files}")
-        if s.selected is .Some(row) && row < s.rows.len() {
+        if s.picked > 1 {
+            line(mut v, "b", p)
+            v.text("chosen", "${s.picked} ${tr(s, "items selected", "itens selecionados")}", title)
+        } else if s.cursor is .Some(row) && s.picks[s.rows[row]] {
             let item = s.tree.items[s.rows[row]]
             line(mut v, "b", p)
             let chosen = fit(mut v, item.name, inner, font)
@@ -497,17 +524,35 @@ fn details(mut v: ui.View<Msg>, s: State, p: Palette) {
             fact(mut v, p, "item-size", tr(s, "Size", "Tamanho"), "${format_size(item.size, s.lang)}  (${item.size} bytes)")
             if item.time != 0 { fact(mut v, p, "item-date", tr(s, "Modified", "Modificado"), format_time(item.time, s.lang)) }
         }
+        if s.picked > 0 {
+            v.text_box("drag-conflicts", tr(s, "When you drag, Explorer can offer to replace files. Extract refuses replacements.",
+                "Ao arrastar, o Explorer pode oferecer substituição. Extrair recusa substituir."), .Fill, .Hug, dim)
+        }
     }
 }
 
 fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
-    if s.outcome.is_none() && s.picker_error.is_none() { return }
-    let title = tr(s, "Could not open the file dialog.", "Não foi possível abrir o seletor de arquivos.")
+    if s.operation_open && !notice_in_banner(s) {
+        let box = v.style(ui.Style { bg: .Some(p.window), pad: ui.Insets.xy(12.0, 6.0) })
+        line(mut v, "operation-line", p)
+        v.row("operation-link", ui.Box { w: .Fill, h: .Fixed { pt: OP_LINK_H }, justify: .End, align: .Center, style: box }) { mut v =>
+            let other = secondary(mut v, p)
+            v.button_styled("show", tr(s, "Show operation", "Mostrar operação"), other, .ShowOperation)
+        }
+        return
+    }
+    if s.outcome.is_none() && s.picker_error.is_none() && !notice_in_banner(s) { return }
+    let title = tr(s, "Could not open the Windows dialog.", "Não foi possível abrir a janela do Windows.")
     let detail = ""
     let good = false
     let can_open = false
     if s.picker_error is .Some(.Native { code }) { detail = "Windows $code" }
-    if s.outcome is .Some(o) {
+    if notice_in_banner(s) && s.notice is .Some(notice) {
+        let (what, why) = notice_text(s, notice)
+        title = move what
+        detail = move why
+        good = notice is .Handed { clean: true, .. }
+    } else if s.outcome is .Some(o) {
         if o.issue is .Some(issue) {
             title = match o.job {
                 .Opening => tr(s, "Could not open the archive", "Não foi possível abrir o arquivo")
@@ -519,9 +564,9 @@ fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
         } else if o.report is .Some(r) {
             good = r.problems.is_empty()
             can_open = good && o.job is .Creating
-            // Creation counts files; verify and extract count every entry, folders included.
+            // Creation and extraction count files. Verification counts archive entries.
             let one = r.files == 1
-            let noun = if o.job is .Creating { if one { tr(s, "file", "arquivo") } else { tr(s, "files", "arquivos") } } else if one { tr(s, "entry", "entrada") } else { tr(s, "entries", "entradas") }
+            let noun = if o.job is .Creating | .Extracting { if one { tr(s, "file", "arquivo") } else { tr(s, "files", "arquivos") } } else if one { tr(s, "entry", "entrada") } else { tr(s, "entries", "entradas") }
             let count = "${r.files} $noun, ${format_size(r.bytes, s.lang)}"
             if good {
                 title = match o.job {
@@ -530,6 +575,7 @@ fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
                     _ => tr(s, "Verified: no problems found", "Verificação concluída: nenhum problema")
                 }
                 detail = if o.job is .Extracting { "$count  →  ${s.dest_field.value}" } else { count }
+                if o.job is .Extracting && s.only { detail.push("  (${bloorar.i18n.partial_check(s.lang)})") }
             } else {
                 title = match o.job {
                     .Creating => tr(s, "ZIP not completed", "ZIP não concluído")
@@ -539,7 +585,7 @@ fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
                 detail = bloorar.i18n.problem(s.lang, r.problems[0])
                 if r.problems.len() > 1 { detail.push("  (+${r.problems.len() - 1})") }
                 if o.job is .Extracting && r.files > 0 {
-                    title.push(tr(s, " — files already extracted remain in the destination", " — os arquivos já extraídos permanecem no destino"))
+                    title.push(" — ${bloorar.i18n.kept_files(s.lang)}")
                 }
             }
         }
@@ -555,6 +601,7 @@ fn banner(mut v: ui.View<Msg>, s: State, p: Palette) {
         v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             let shown = fit(mut v, title, width, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
             v.text("title", shown, head)
+            v.describe_live_polite()
             if !detail.is_empty() { v.text_box("detail", detail, .Fill, .Hug, body) }
         }
         let main = primary(mut v, p)
@@ -575,10 +622,16 @@ fn status_bar(mut v: ui.View<Msg>, s: State, p: Palette) {
         let n = s.rows.len()
         let items = if n == 1 { tr(s, "item", "item") } else { tr(s, "items", "itens") }
         v.text("left", "$n $items", ink)
+        if s.picked > 0 {
+            let chosen = if s.picked == 1 { tr(s, "selected", "selecionado") } else { tr(s, "selected", "selecionados") }
+            let strong_ink = strong(mut v, p.ink, 12.0)
+            v.text("picked", "${s.picked} $chosen", strong_ink)
+        }
         v.text("total", "${tr(s, "archive total", "total do arquivo")} ${format_size(s.tree.size, s.lang)}", ink)
-        if s.selected is .Some(row) && row < s.rows.len() {
+        if s.sources.len() > 1 { v.text("parts", "${s.sources.len()} ${tr(s, "parts", "partes")}", ink) }
+        if s.picked == 1 && s.cursor is .Some(row) && s.picks[s.rows[row]] {
             let font = ui.Font { size_pt: 12.0 }
-            let name = fit(mut v, s.tree.items[s.rows[row]].name, s.vw - 360.0, font)
+            let name = fit(mut v, s.tree.items[s.rows[row]].name, s.vw - 460.0, font)
             v.text("selected", name, ink)
         }
     }
@@ -605,7 +658,7 @@ fn menu_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
         v.rect("away", ui.Box { w: .Fill, h: .Fill })
         v.on_click(.Menu { which })
         v.key(.Escape, ui.Mods {}, .Menu { which })
-        let x: f32 = match which { .File => 6.0, .View => 84.0, _ => 162.0 }
+        let x: f32 = match which { .File => 6.0, .Edit => 84.0, .View => 162.0, _ => 240.0 }
         v.col("menu-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: MENU_H })
             v.row("menu-row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -625,14 +678,19 @@ fn menu_entries(mut v: ui.View<Msg>, s: State, p: Palette) {
     let idle = s.busy is .Idle
     match s.menu {
         .File => {
-            entry(mut v, p, "open", tr(s, "Open ZIP…", "Abrir ZIP…"), "Ctrl+O", idle, .Pick { picker: .Zip })
+            entry(mut v, p, "open", tr(s, "Open archive…", "Abrir arquivo…"), "Ctrl+O", idle, .Pick { picker: .Zip })
             entry(mut v, p, "typed", tr(s, "Open by path…", "Abrir por caminho…"), "Ctrl+L", idle, .Show { dialog: .OpenPath })
             entry(mut v, p, "new", tr(s, "New ZIP…", "Novo ZIP…"), "Ctrl+N", idle, .Show { dialog: .New })
             line(mut v, "a", p)
-            entry(mut v, p, "extract", tr(s, "Extract all…", "Extrair tudo…"), "Ctrl+E", idle && has_zip, .Show { dialog: .Extract })
+            entry(mut v, p, "extract", tr(s, "Extract all…", "Extrair tudo…"), "Ctrl+E", idle && has_zip, .ShowExtract { only: false })
+            entry(mut v, p, "extract-some", tr(s, "Extract selection…", "Extrair seleção…"), "Ctrl+Shift+E", idle && s.picked > 0, .ShowExtract { only: true })
             entry(mut v, p, "verify", tr(s, "Verify archive", "Verificar arquivo"), "Ctrl+T", idle && has_zip, .Verify)
             line(mut v, "b", p)
             entry(mut v, p, "quit", tr(s, "Exit", "Sair"), "Alt+F4", true, .Quit)
+        }
+        .Edit => {
+            entry(mut v, p, "all", tr(s, "Select all", "Selecionar tudo"), "Ctrl+A", idle && !s.rows.is_empty(), .SelectAll)
+            entry(mut v, p, "none", tr(s, "Clear selection", "Limpar seleção"), "Esc", s.picked > 0, .ClearSelection)
         }
         .View => {
             let on = "✓"
@@ -672,6 +730,29 @@ fn path_input(mut v: ui.View<Msg>, p: Palette, key: str, label: str, field: ui.T
     v.on_key(.Enter, ui.Mods {}, move submit)
 }
 
+fn amount(s: State, files: u64, size: u64) -> str {
+    "$files ${if files == 1 { tr(s, "file", "arquivo") } else { tr(s, "files", "arquivos") }}, ${format_size(size, s.lang)}"
+}
+
+/// One of the two choices of what to extract, with what it amounts to. Disabled without a `msg`.
+fn scope_option(mut v: ui.View<Msg>, s: State, p: Palette, key: str, label: str, detail: str, on: bool, move msg: Option<Msg>) {
+    let enabled = msg.is_some()
+    let style = v.style(ui.Style { hover_bg: .Some(if enabled { p.hover } else { p.window }), radius: 6.0, border: .Some(ui.Color.clear()), border_w: 2.0, pressed_border: .Some(p.accent), pad: ui.Insets.xy(6.0, 0.0) })
+    let ring = v.style(ui.Style { bg: .Some(p.list), border: .Some(if on { p.accent } else { p.field_edge }), border_w: if on { 5.0 } else { 1.0 }, radius: 8.0 })
+    let ink = text_style(mut v, if enabled { p.ink } else { p.muted }, 13.0)
+    let dim = text_style(mut v, p.muted, 12.0)
+    let g = v.open_row(key, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 9.0, align: .Center, style })
+    v.rect("ring", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: ring })
+    v.text("label", label, ink)
+    v.text("detail", detail, dim)
+    v.end(move g)
+    if move msg is .Some(m) { v.on_click(move m) }
+    v.describe_radio(on)
+    if !enabled { v.describe(ui.DISABLED, "") }
+    let state = if on { ", ${tr(s, "selected", "selecionado")}" } else { "" }
+    v.describe_label("$label, $detail$state")
+}
+
 fn dialog_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
     modal(mut v, p) { mut v =>
         v.key(.Escape, ui.Mods {}, .Show { dialog: .None })
@@ -683,7 +764,7 @@ fn dialog_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
         match s.dialog {
             .OpenPath => {
                 v.text("title", tr(s, "Open by path", "Abrir por caminho"), title)
-                path_input(mut v, p, "zip", tr(s, "ZIP file", "Arquivo ZIP"), s.zip_field, .OpenTyped, { move change => Msg.ZipField { change: move change } })
+                path_input(mut v, p, "zip", tr(s, "ZIP or RAR file", "Arquivo ZIP ou RAR"), s.zip_field, .OpenTyped, { move change => Msg.ZipField { change: move change } })
                 v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
                     v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .Zip })
                     v.button_styled("cancel", cancel, other, .Show { dialog: .None })
@@ -692,77 +773,107 @@ fn dialog_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
             }
             .New => {
                 v.text("title", tr(s, "New ZIP", "Novo ZIP"), title)
-                path_input(mut v, p, "source", tr(s, "File or folder to compress", "Arquivo ou pasta a compactar"), s.source_field, .StartCreate,
-                    { move change => Msg.SourceField { change: move change } })
-                v.row("sources", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_styled("file", tr(s, "Choose file…", "Escolher arquivo…"), other, .Pick { picker: .SourceFile })
-                    v.button_styled("folder", tr(s, "Choose folder…", "Escolher pasta…"), other, .Pick { picker: .SourceFolder })
+                v.row("pick-sources", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.button_styled("file", tr(s, "Add files…", "Adicionar arquivos…"), other, .Pick { picker: .SourceFiles })
+                    v.button_styled("folder", tr(s, "Add folder…", "Adicionar pasta…"), other, .Pick { picker: .SourceFolder })
+                }
+                path_input(mut v, p, "source", tr(s, "Or enter a source path and press Enter", "Ou digite o caminho da origem e pressione Enter"),
+                    s.source_field, .AddTypedSource, { move change => Msg.SourceField { change: move change } })
+                let count = s.create_sources.len()
+                if count == 0 {
+                    v.text("empty", tr(s, "Add at least one file or folder to create a ZIP.", "Adicione pelo menos um arquivo ou uma pasta para criar o ZIP."), note)
+                } else {
+                    let first = s.source_page * SOURCES_PER_PAGE
+                    let after = std.num.min(count, first + SOURCES_PER_PAGE)
+                    let heading = tr(s, "Sources", "Origens")
+                    v.row("source-heading", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.text_box("sources-label", "$heading · ${first + 1}–$after / $count", .Fill, .Hug, note)
+                        if count > SOURCES_PER_PAGE {
+                            nav(mut v, p, "prev", "arrow.left", tr(s, "Previous sources", "Origens anteriores"), first > 0, .SourcePage { back: true })
+                            nav(mut v, p, "next", "arrow.right", tr(s, "Next sources", "Próximas origens"), after < count, .SourcePage { back: false })
+                        }
+                    }
+                    let list = v.style(ui.Style { bg: .Some(p.list), border: .Some(p.border), border_w: 1.0, radius: 6.0, pad: ui.Insets.all(6.0) })
+                    v.col("source-list", ui.Box { w: .Fill, gap: 3.0, style: list }) { mut v =>
+                        for i in first..after {
+                            let path = s.create_sources[i]
+                            let leaf = file_name(path)
+                            let folder = parent_path(path)
+                            let summary = if folder.is_empty() { leaf.clone() } else { "$leaf  ·  $folder" }
+                            let shown = fit(mut v, summary, 355.0, ui.Font { size_pt: 12.0 })
+                            v.row("item-$i", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                                v.text_box("path", shown, .Fill, .Hug, note)
+                                v.describe_label(path)
+                                let remove = tr(s, "Remove", "Remover")
+                                v.button_styled("remove", remove, other, .RemoveSource { at: i })
+                                v.describe_label("$remove — $path")
+                            }
+                        }
+                    }
                 }
                 path_input(mut v, p, "output", tr(s, "Save the ZIP as", "Salvar o ZIP como"), s.output_field, .StartCreate,
                     { move change => Msg.OutputField { change: move change } })
-                v.text_box("note", tr(s, "One source at a time. An existing ZIP is never replaced.",
-                    "Uma origem por vez. Um ZIP existente nunca é substituído."), .Fill, .Hug, note)
+                if s.notice is .Some(notice) {
+                    let (what, why) = notice_text(s, notice)
+                    let warning = text_style(mut v, p.danger, 12.0)
+                    let small = ui.Font { size_pt: 12.0 }
+                    let shown = fit(mut v, what, 470.0, small)
+                    v.text("refused", shown, warning)
+                    v.describe_label("$what. $why")
+                    v.describe_live_polite()
+                    let reason = fit(mut v, why, 470.0, small)
+                    v.text("reason", reason, note)
+                } else {
+                    v.text_box("note", tr(s, "You can also drop files and folders here. An existing ZIP is never replaced.",
+                        "Você também pode soltar arquivos e pastas aqui. Um ZIP existente nunca é substituído."), .Fill, .Hug, note)
+                }
                 v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
                     v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .SaveZip })
                     v.button_styled("cancel", cancel, other, .Show { dialog: .None })
-                    v.button_styled("ok", tr(s, "Create ZIP", "Criar ZIP"), main, .StartCreate)
+                    let label = tr(s, "Create ZIP", "Criar ZIP")
+                    if count > 0 && !s.output_field.value.trim().is_empty() {
+                        v.button_styled("ok", label, main, .StartCreate)
+                    } else {
+                        let disabled = text_style(mut v, p.muted, 13.0)
+                        v.text("ok", label, disabled)
+                        v.describe(ui.DISABLED, "")
+                    }
                 }
             }
             .Extract => {
-                v.text("title", tr(s, "Extract all", "Extrair tudo"), title)
+                v.text("title", tr(s, "Extract", "Extrair"), title)
+                scope_option(mut v, s, p, "all", tr(s, "Everything", "Tudo"), amount(s, s.tree.files, s.tree.size), !s.only, .Some(.Scope { only: false }))
+                let some = s.picked > 0
+                let items = if s.picked == 1 { tr(s, "Selected item", "Item selecionado") } else { tr(s, "Selected items", "Itens selecionados") }
+                scope_option(mut v, s, p, "some", if some { "$items (${s.picked})" } else { items },
+                    if some { amount(s, s.cover.files, s.cover.size) } else { tr(s, "nothing selected", "nada selecionado") }, s.only, if some { .Some(Msg.Scope { only: true }) } else { .None })
+                if s.only {
+                    let preview = fit(mut v, s.preview, 450.0, ui.Font { size_pt: 12.0 })
+                    v.text("preview", preview, note)
+                }
                 path_input(mut v, p, "dest", tr(s, "Destination folder", "Pasta de destino"), s.dest_field, .StartExtract,
                     { move change => Msg.DestField { change: move change } })
+                v.text_box("tree", tr(s, "Items keep their folders from the archive.", "Os itens mantêm as pastas do arquivo compactado."), .Fill, .Hug, note)
                 v.text_box("note", bloorar.i18n.extraction_note(s.lang), .Fill, .Hug, note)
                 v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
                     v.button_styled("browse", tr(s, "Browse…", "Procurar…"), other, .Pick { picker: .Destination })
                     v.button_styled("cancel", cancel, other, .Show { dialog: .None })
-                    v.button_styled("ok", tr(s, "Extract", "Extrair"), main, .StartExtract)
+                    v.button_styled("ok", if s.only { tr(s, "Extract selection", "Extrair seleção") } else { tr(s, "Extract all", "Extrair tudo") }, main, .StartExtract)
                 }
             }
             _ => {
                 if s.art is .Some(a) { v.image("logo", ui.Size { w: 64.0, h: 64.0 }, a.logo) }
                 v.text("title", "BlooRAR 0.0.1", title)
                 let body = text_style(mut v, p.ink, 13.0)
-                v.text_box("what", tr(s, "A ZIP manager written in Blood. MIT License.", "Gerenciador de ZIP escrito em Blood. Licença MIT."), .Fill, .Hug, body)
+                v.text_box("what", tr(s, "Creates ZIP archives; opens and extracts ZIP and RAR. Written in Blood. MIT License.", "Cria arquivos ZIP; abre e extrai ZIP e RAR. Escrito em Blood. Licença MIT."), .Fill, .Hug, body)
                 v.text_box("limits", tr(s,
-                    "Not available yet: viewing or deleting items inside a ZIP, extracting only some items, RAR, 7z and encrypted archives.",
-                    "Ainda não disponível: visualizar ou excluir itens do ZIP, extrair somente alguns itens, RAR, 7z e arquivos criptografados."),
+                    "Not available yet: viewing or deleting items, encrypted archives, split ZIP files, and 7z.",
+                    "Ainda não disponível: visualizar ou excluir itens, arquivos criptografados, ZIP dividido e 7z."),
                     .Fill, .Hug, note)
                 v.text_box("volume", bloorar.i18n.volume_policy(s.lang), .Fill, .Hug, note)
                 v.row("actions", ui.Box { w: .Fill, justify: .End }) { mut v =>
                     v.button_styled("ok", tr(s, "Close", "Fechar"), main, .Show { dialog: .None })
                 }
-            }
-        }
-    }
-}
-
-fn progress_overlay(mut v: ui.View<Msg>, s: State, p: Palette) {
-    modal(mut v, p) { mut v =>
-        let title = strong(mut v, p.ink, 16.0)
-        let note = text_style(mut v, p.muted, 13.0)
-        let heading = if s.cancelling { tr(s, "Cancelling…", "Cancelando…") }
-            else { match s.busy {
-                .Creating => tr(s, "Creating the ZIP…", "Criando o ZIP…")
-                .Extracting => tr(s, "Extracting…", "Extraindo…")
-                _ => tr(s, "Verifying…", "Verificando…")
-            } }
-        v.text("title", heading, title)
-        let share = if s.total == 0 { 0.0 } else { std.num.clamp(s.done.to_f64() / s.total.to_f64(), 0.0, 1.0).to_f32() }
-        let track = v.style(ui.Style { bg: .Some(p.hover), radius: 4.0, clip_children: true })
-        let fill = v.style(ui.Style { bg: .Some(p.fill), radius: 4.0 })
-        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, style: track }) { mut v =>
-            v.rect("fill", ui.Box { w: .Fixed { pt: 478.0 * share }, h: .Fixed { pt: 8.0 }, style: fill })
-        }
-        v.describe_range(share * 100.0, 0.0, 100.0)
-        let amount = if s.total == 0 { tr(s, "Preparing…", "Preparando…") }
-            else { "${format_size(s.done, s.lang)} ${tr(s, "of", "de")} ${format_size(s.total, s.lang)}" }
-        v.text("amount", amount, note)
-        v.row("actions", ui.Box { w: .Fill, justify: .End }) { mut v =>
-            if !s.cancelling {
-                let other = secondary(mut v, p)
-                v.button_styled("cancel", tr(s, "Cancel", "Cancelar"), other, .Cancel)
-                v.key(.Escape, ui.Mods {}, .Cancel)
             }
         }
     }

@@ -1,0 +1,102 @@
+/// Which listed rows are selected, and what they cover in the archive. The selection is always a
+/// subset of the listed rows: changing folder or search clears it, sorting and scrolling keep it.
+namespace bloorar.gui
+
+@derive(Copy, Eq)
+enum Pick {
+    /// Select this row alone.
+    Only
+    Toggle
+    /// Select from the anchor to this row.
+    Range
+    /// Move the cursor without selecting.
+    Move
+}
+
+/// What a selection covers once each folder stands for its contents.
+@derive(Copy, Eq, Show)
+struct Coverage { files: u64 = 0, size: u64 = 0 }
+
+fn clear_picks(mut s: State) {
+    if s.picked == 0 { return }
+    for i in 0..s.picks.len() { s.picks[i] = false }
+    s.picked = 0
+}
+
+fn mark_row(mut s: State, row: u64, on: bool) {
+    let item = s.rows[row]
+    if s.picks[item] == on { return }
+    s.picks[item] = on
+    if on { s.picked += 1 } else { s.picked -= 1 }
+}
+
+/// Moves the cursor to `row`, changes the selection as asked and scrolls the row into view.
+fn pick_row(mut s: State, row: u64, how: Pick) {
+    if s.rows.is_empty() { return }
+    let at = std.num.min(row, s.rows.len() - 1)
+    if s.cursor is .None || how is .Only | .Toggle { s.anchor = at }
+    match how {
+        .Only => { clear_picks(mut s); mark_row(mut s, at, true) }
+        .Toggle => { let on = !s.picks[s.rows[at]]; mark_row(mut s, at, on) }
+        .Range => {
+            clear_picks(mut s)
+            let from = std.num.min(s.anchor, s.rows.len() - 1)
+            for r in std.num.min(from, at)..=std.num.max(from, at) { mark_row(mut s, r, true) }
+        }
+        .Move => {}
+    }
+    s.cursor = .Some(at)
+    let page = page_rows(s)
+    if at < s.top { s.top = at }
+    if at >= s.top + page { s.top = at + 1 - page }
+}
+
+fn pick_all(mut s: State) {
+    for row in 0..s.rows.len() { mark_row(mut s, row, true) }
+}
+
+/// Lists the same items in the current order; the selection, cursor and anchor follow their items.
+fn resort(mut s: State) {
+    let cursor = if s.cursor is .Some(at) { s.rows[at] } else { ROOT }
+    let anchor = if s.anchor < s.rows.len() { s.rows[s.anchor] } else { ROOT }
+    s.rows = visible_rows(s.tree, s.folder, s.search.value, s.sort, s.desc)
+    for row in 0..s.rows.len() {
+        if s.rows[row] == cursor { s.cursor = .Some(row) }
+        if s.rows[row] == anchor { s.anchor = row }
+    }
+    s.top = 0
+}
+
+/// Files and bytes under the selection, counting an item once even when its folder is selected too.
+fn coverage(tree: Tree, picks: [bool]) -> Coverage {
+    let total = Coverage {}
+    let inside = Vec.with_capacity<bool>(tree.items.len())
+    // `build_tree` lists a folder before anything in it.
+    for i in 0..tree.items.len() {
+        let parent = tree.items[i].parent
+        let on = picks[i] || (parent != ROOT && inside[parent])
+        inside.push(on)
+        if on && !tree.items[i].is_dir { total.files += 1; total.size += tree.items[i].size }
+    }
+    total
+}
+
+fn item_path(tree: Tree, item: u64) -> str {
+    let path = tree.items[item].name.clone()
+    let at = tree.items[item].parent
+    while at != ROOT {
+        path = "${tree.items[at].name}/$path"
+        at = tree.items[at].parent
+    }
+    path
+}
+
+/// Archive paths of the first `most` selected items.
+fn picked_paths(tree: Tree, picks: [bool], most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..tree.items.len() {
+        if out.len() == most { break }
+        if picks[i] { out.push(item_path(tree, i)) }
+    }
+    out
+}

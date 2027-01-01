@@ -17,21 +17,57 @@ pub fn extraction_note(lang: Language) -> str {
         "Requer uma unidade NTFS local. Arquivos existentes nunca são substituídos. Se a operação falhar ou for cancelada, o que já foi extraído permanece.")
 }
 
+/// Said after a failed or cancelled extraction that had already published something.
+pub fn kept_files(lang: Language) -> str {
+    choose(lang, "files already extracted remain in the destination", "os arquivos já extraídos permanecem no destino")
+}
+
+/// Said after extracting a selection: the archive as a whole was not verified.
+pub fn partial_check(lang: Language) -> str {
+    choose(lang, "only the extracted items were checked", "somente os itens extraídos foram conferidos")
+}
+
 pub fn problem(lang: Language, value: bloorar.engine.Problem) -> str {
     match value {
         .Io { path, kind } => suffix(lang, "File operation failed", "Falha ao acessar arquivo", " ($kind): $path")
         .WindowsOutput { path, code } => suffix(lang, "Windows output operation failed", "Falha na gravação no Windows", " (NTSTATUS $code): $path")
         .ExtractionUnavailable => choose(lang, "This extraction mode is unavailable", "Este modo de extração não está disponível")
         .DestinationVolume { path } => suffix(lang, "Extraction requires a local NTFS drive", "A extração requer uma unidade NTFS local", " — $path")
+        .Archive { path, error: .HiddenNames } => suffix(lang, "The file names in this archive are encrypted in a way that is not supported (unknown version)", "Os nomes neste arquivo estão criptografados de uma forma sem suporte (versão desconhecida)", ": $path")
+        .Archive { path, error: .Sequence } => suffix(lang, "This file does not continue the set: it is from another set, renamed or out of order",
+            "Este arquivo não continua o conjunto: é de outro conjunto, foi renomeado ou está fora de ordem", ": $path")
+        .MissingPart { path } => suffix(lang, "A part of the archive is missing", "Falta uma parte do arquivo", ": $path")
+        .PartName { path } => suffix(lang, "This file is part of a set, but its name does not say which part (expected .partN.rar, .rar or .r00)",
+            "Este arquivo faz parte de um conjunto, mas o nome não indica qual parte (esperado .partN.rar, .rar ou .r00)", ": $path")
+        .DamagedPart { name, path } => suffix(lang, "Damaged part", "Parte corrompida", ": $path — $name")
+        .Archive { path, error: .NotZip } => suffix(lang, "This is not a compatible ZIP or RAR file, or it is incomplete",
+            "Este arquivo não é um ZIP ou RAR compatível ou está incompleto", ": $path")
         .Archive { path, error } => suffix(lang, "Rejected archive", "Arquivo rejeitado", " ($error): $path")
         .NotSupported { path, kind } => suffix(lang, "Unsupported format", "Formato sem suporte", " ($kind): $path")
         .Method { name, method } => suffix(lang, "Unsupported compression method", "Método de compactação sem suporte", " ($method): $name")
-        .Encrypted { name } => suffix(lang, "Encrypted entry", "Entrada criptografada", ": $name")
+        .Encrypted { name } => suffix(lang, "Encrypted entry of a kind that is not supported (ZIP, RAR 2 or an unknown version)", "Entrada criptografada de um tipo sem suporte (ZIP, RAR 2 ou versão desconhecida)", ": $name")
+        .PasswordNeeded { path } => suffix(lang, "This archive needs a password", "Este arquivo precisa de uma senha", ": $path")
+        .WrongPassword { path } => suffix(lang, "Wrong password. Nothing was read or extracted", "Senha incorreta. Nada foi lido nem extraído", ": $path")
+        .OtherPassword { name } => suffix(lang, "This entry uses a different password", "Esta entrada usa outra senha", ": $name")
+        .PasswordOrDamage { name } => suffix(lang, "The password is wrong or the archive is damaged; it stores nothing to tell which", "A senha está incorreta ou o arquivo está corrompido; ele não guarda como saber qual", ": $name")
+        .BadPassword => choose(lang, "A password must be UTF-8 text of 1 to 127 characters; some symbols, such as emoji, count as two. RAR ignores what goes beyond that, so type only the first 127",
+            "A senha precisa ser texto UTF-8 de 1 a 127 caracteres; alguns símbolos, como emojis, contam como dois. O RAR ignora o que passa disso, então digite só os primeiros 127")
+        .LongPassword { path } => suffix(lang, "BlooRAR opens RAR 4 archives only with passwords of up to 28 characters, and this one is longer; some symbols, such as emoji, count as two",
+            "O BlooRAR só abre arquivos RAR 4 com senhas de até 28 caracteres, e esta é maior; alguns símbolos, como emojis, contam como dois", ": $path")
+        .KeyCost { path } => suffix(lang, "Refused: checking a password for this archive takes more work than BlooRAR allows", "Recusado: conferir uma senha para este arquivo exige mais processamento do que o BlooRAR permite", ": $path")
+        .Crypto { code } => suffix(lang, "Windows cryptography failed", "Falha na criptografia do Windows", " (NTSTATUS $code)")
         .Name { name, why } => suffix(lang, "Unsafe member name", "Nome de entrada inseguro", " ($why): $name")
         .Duplicate { name } => suffix(lang, "Duplicate member", "Entrada duplicada", ": $name")
+        .NoSources => choose(lang, "Add at least one file or folder to create a ZIP", "Adicione pelo menos um arquivo ou uma pasta para criar o ZIP")
+        .DuplicateSource { path } => suffix(lang, "The same source was selected more than once", "A mesma origem foi selecionada mais de uma vez", ": $path")
+        .OverlappingSource { path } => suffix(lang, "This source is already inside another selected folder", "Esta origem já está dentro de outra pasta selecionada", ": $path")
+        .SourceNameConflict { name } => suffix(lang, "Sources would create conflicting ZIP entries", "As origens criariam entradas conflitantes no ZIP", ": $name")
+        .OutputInSource { path } => suffix(lang, "Save the ZIP outside the selected sources", "Salve o ZIP fora das origens selecionadas", ": $path")
+        .Missing { name } => suffix(lang, "Not in the archive", "Não está no arquivo compactado", ": $name")
         .Link { name } => suffix(lang, "Link refused", "Link recusado", ": $name")
         .Damaged { name } => suffix(lang, "Damaged member", "Entrada corrompida", ": $name")
-        .Changed { path } => suffix(lang, "Input changed", "O arquivo de entrada mudou", ": $path")
+        .Dictionary { name, bytes } => suffix(lang, "Needs a larger dictionary than supported", "Precisa de um dicionário maior que o suportado", " (${bytes / 1_048_576} MiB): $name")
+        .Changed { path } => suffix(lang, "This file changed or was replaced after it was read", "Este arquivo mudou ou foi substituído depois de ser lido", ": $path")
         .Cancelled => choose(lang, "Operation cancelled", "Operação cancelada")
     }
 }

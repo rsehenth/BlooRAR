@@ -180,16 +180,18 @@ def click(hwnd, x, y):
 
 
 def open_zip(hwnd, path):
-    """Type a path into the 96 DPI layout of Phase 01B (820x560) or Phase 02 (1080x700)."""
-    old_layout = geometry(hwnd)["client"][0] == 820
+    """Type a path into the 96 DPI layout of Phase 01B (820x560), 02 (1080x700) or 02.2 (1080x732)."""
+    width, height = geometry(hwnd)["client"]
+    old_layout = width == 820
+    title_row = 32 if height == 732 else 0  # 02.2 draws its title bar inside the client area
     if old_layout:
         click(hwnd, 700, 104)
         for _ in range(100):
             USER32.PostMessageW(hwnd, 0x100, 8, 1)  # Backspace; the old field keeps its text
         time.sleep(0.15)  # pkg/ui queues at most 256 input events
     else:
-        click(hwnd, 20, 14)
-        click(hwnd, 80, 84)
+        click(hwnd, 20, 14 + title_row)
+        click(hwnd, 80, 84 + title_row)
     for char in str(path):
         USER32.PostMessageW(hwnd, 0x102, ord(char), 1)
     time.sleep(0.1)

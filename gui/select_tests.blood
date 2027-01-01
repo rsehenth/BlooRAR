@@ -1,0 +1,85 @@
+namespace bloorar.gui
+
+fn opened(names: [str]) -> State {
+    let entries: Vec<bloorar.engine.Entry> = []
+    for name in names {
+        entries.push(bloorar.engine.Entry {
+            name: name.clone(), raw_name: [], method: 0, flags: 0, crc: 0, packed: 1, size: name.len(),
+            header_at: 0, end_limit: 0, is_dir: name.ends_with("/"), is_symlink: false, dos_time: 0, unix_time: .None
+        })
+    }
+    let s = State { system_light: false, busy: .Opening }
+    accept(mut s, .Opened { path: "C:\\t\\a.zip", sources: [], tree: build_tree(entries) })
+    s
+}
+
+priv fn chosen(s: State) -> str {
+    assert s.picked == picked_paths(s.tree, s.picks, std.u64.MAX).len()
+    std.text.join(picked_paths(s.tree, s.picks, std.u64.MAX), " ")
+}
+
+test "click, toggle and range follow the listed order" {
+    let s = opened(["a", "b", "c", "d", "e"])
+    pick_row(mut s, 1, .Only)
+    pick_row(mut s, 3, .Range)
+    assert chosen(s) == "b c d"
+    pick_row(mut s, 0, .Range)
+    assert chosen(s) == "a b"
+    pick_row(mut s, 4, .Toggle)
+    pick_row(mut s, 0, .Toggle)
+    assert chosen(s) == "b e"
+    pick_row(mut s, 2, .Move)
+    assert chosen(s) == "b e" && s.cursor == .Some(2)
+    pick_row(mut s, 9, .Only)
+    assert chosen(s) == "e"
+}
+
+test "sorting keeps the selected items; another folder or search drops them" {
+    let s = opened(["aaa", "bb", "c", "dir/x", "dir/y"])
+    pick_row(mut s, 1, .Only)
+    pick_row(mut s, 2, .Range)
+    assert chosen(s) == "aaa bb"
+    s.sort = .Size
+    resort(mut s)
+    assert chosen(s) == "aaa bb"
+    assert s.tree.items[s.rows[s.cursor ?? 0]].name == "bb" && s.tree.items[s.rows[s.anchor]].name == "aaa"
+    // A range drawn now follows the new order: dir, c, bb, aaa.
+    pick_row(mut s, 1, .Range)
+    assert chosen(s) == "aaa bb c"
+    let dir = s.rows[0]
+    go(mut s, dir)
+    assert s.picked == 0 && chosen(s) == ""
+    pick_all(mut s)
+    assert chosen(s) == "dir/x dir/y"
+    s.search.set("a")
+    refresh_rows(mut s)
+    assert s.picked == 0
+}
+
+test "a folder and its child are described once, with the paths extraction uses" {
+    let s = opened(["src/", "src/x/deep", "win\\back", "./dot//name", "other"])
+    s.search.set("e")
+    refresh_rows(mut s)
+    pick_all(mut s)
+    assert chosen(s) == "dot/name other src/x/deep"
+    s.search.set("")
+    refresh_rows(mut s)
+    for i in 0..s.tree.items.len() { if !s.picks[i] { s.picks[i] = true; s.picked += 1 } }
+    assert coverage(s.tree, s.picks) == Coverage { files: 4, size: s.tree.size }
+    assert chosen(s) == "dot dot/name other src src/x src/x/deep win win/back"
+}
+
+test "ranges reach far past the rows on screen" {
+    let names: Vec<str> = []
+    for i in 0..100_000 { names.push("f${i + 100_000}") }
+    let s = opened(names)
+    pick_row(mut s, 10, .Only)
+    scroll_top(mut s, 60_000)
+    pick_row(mut s, s.top + 3, .Range)
+    assert s.picked == 59_994 && s.top == 60_000
+    s.desc = true
+    resort(mut s)
+    assert s.picked == 59_994 && s.cursor == .Some(39_996)
+    pick_all(mut s)
+    assert s.picked == 100_000
+}

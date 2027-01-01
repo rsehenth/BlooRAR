@@ -1,0 +1,20 @@
+namespace bloorar.engine
+
+priv fn sibling(path: str, numbered: bool, index: u64) -> str {
+    let .Some(v) = rar_volume_name(path, numbered) else { return "none" }
+    "${v.index}>${v.path(index) ?? "none"}"
+}
+
+test "names of RAR parts" {
+    assert sibling("C:\\d\\Ação.Part03.RAR", true, 9) == "2>C:\\d\\Ação.Part10.RAR"
+    assert sibling("x.part9.rar", true, 9) == "8>x.part10.rar"
+    assert sibling("x.part1.rar", false, 1) == "0>x.part1.r00"
+    assert sibling("x.rar", false, 100) == "0>x.r99"
+    assert sibling("x.s00", false, 0) == "101>x.rar"
+    assert sibling("X.R05", false, 101) == "6>X.S00"
+    assert sibling("x.rar", false, 900) == "0>x.z99" && sibling("x.rar", false, 901) == "0>none"
+    for path in ["x.rar", "x.part.rar", "x.part0.rar", "x.part1.r00", "part1.rar", "x.part1234567890.rar", "é.rar", ""] {
+        assert sibling(path, true, 0) == "none"
+    }
+    for path in ["x.r0", "x.q00", "x.r0a", "x.zip", "xrar"] { assert sibling(path, false, 0) == "none" }
+}

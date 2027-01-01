@@ -1,0 +1,141 @@
+namespace bloorar.engine
+
+// Solid archives made with RAR 6.24 from generated text and a table of numbers: LZ with the delta filter,
+// the PPMd text model, and RAR 5 with the delta filter and BLAKE2sp checksums.
+const RAR4_LZ: [str; 12] = [
+    "UmFyIRoHADvQcwgADQAAAAAAAABe4XSAkCcACAAAAAAAAAACAAAAAJGcnl0dNQUAIAAAAGVtcHR5AMAAv4hn9qn/1IbYdJCQJwB0AgAA8AoAAAL6QozDkZyeXR01BQAgAAAAdC5iaW4A",
+    "wAgdUREMvRAZ9VE0cVEWPAYqPERHmLBI8CKKiQYkEWCQYkEnDZGRkmrsY6MVEVII8RFiiMVESCIsURYJBYIrETRYJCMERYKkURFhBZxYzlq1tZaDPhNy8vNy7zIsWQX4TL26zLq6uq9d",
+    "cd/m65XXququ/FV73v2HjK/gM+Gfe2HQAIKAAIiOl4DNIMB2E6QXhLs26fUgrayidAuucLZIpicfu4AK+zrqmn93r89J43Xen+x1ejN8zkcTgTG52srJx8VrdXqNNpIKBzOUyGLw79f2",
+    "t4sa35fD2+nzUdD4O52Z3qdDncrj8PfbzcOdlsG2u1kNCweiz+bzGSx+Kw2Bvt7d19XUe+mpfLReHv9ue605z+byZnhb3dbaWbyEZEw+p0+l0OdgMtkcbiMJgL5ervzS8/40W8dvvyuB",
+    "SmSkF2hika2BLRPwVZmJZiiA0PLIaEFKZJBdiYpGtgQdTgqwMSwIkwaHleNCClMkgv6mKRrYEHU4KrjEriJMGh59BoQUpkkF1pika2BB1OCqwxKwiTBoeVY0IKUySC6oxSNbAg6nBVSY",
+    "lSRJg0Maf9PP0+O/9HPO7p0p3cnfd/0bTv+M+7uuOXCNXBM3fvAefM17uCaJUX4371BjqgIGyDVX1+aSr+E1kgdZwLCDCAhwcRwT0sF5mAhuMHSmwazoSNAFJRho6a23/m8zNNMG0ncA",
+    "OZ7Fg6y4RGgCrhQ4sSEDJh7NuEzwQhOWDXph4p+210LzIulT2neZgrG2QpYRp6H8mOsmHazwTsIHXiAnpEKCXCk34fGaBrOBk58IahDd0qe07zKqxCAv2FaS+JHHWVB/gglYUPJEh9jH",
+    "HXSQkCcAZQEAAFwHAAACQOCKfZGcnl0dNQUAIAAAAGEudHh0AMBzr5DZtsZHuIrYqfEc3ko1s4fa3MhKRrdyf6SbSkeOfm4pxGWo9o2YJrhtG4xVGL6SemVdxViMOZFyTdvaktkCiabK",
+    "DLV1PUkxo8SGOlV5PxMSPAy5ZfdFXOISQDiAMKkG9HubXdigPpBRlJFXRSovIQCyrwFTFz6l30qC1Utyu5pgO9SUHLnrBS2864UcsYGm4p7+VV2dtlNvo2nNVJeElHbPM+exysbW+Gdx",
+    "80fGE6F0W2bbScr2sdoOjuVTpHzFLK6wghVPs8pqPYIPOr3JRg8UMKjBQOgxlTrHhSOg9XDRhJ6weQiIncCq/HGzVtIBgo6ZK9EKHEHBQVKycLvIQuPRk7tb6U0fasVP3V/UGE+p1hbk",
+    "espmllKVBeHTIJF9U1uyQOeFC1lltxXyind1RRWEBjGEmUaI2zUDyS6Wg0itutRK37XCNh8rZJPeFBHPvHFb8GSsLHujH+pDu9n08Fhr9gB573SQkCcACwAAAF0AAAACDcaf0pGcnl0d",
+    "NQUAIAAAAHoudHh0AMBAN5U6yTf0rl732cQ9ewBABwA=",
+]
+const RAR4_TEXT: [str; 11] = [
+    "UmFyIRoHADvQcwgADQAAAAAAAABe4XSAkCcACAAAAAAAAAACAAAAAJGcnl0dNQUAIAAAAGVtcHR5AMAAv4hn9qn/1KzCdJCQJwBwAgAA8AoAAAL6QozDkZyeXR01BQAgAAAAdC5iaW4A",
+    "wAC/iF/a6f+7YdAAgoAAiI6XgM0gwHYTpBeEuzbp9SCtrKJ0C65wtkimJx+7gATnGP/5A/oep4LVTRzzLkZw7Xk1CsAv+nlnepM1vn1VxI2gqBJ49xNBAZl9mmtWzASJElti2RX3VSTJ",
+    "lNVRvi2nMMhwQeniKCoxTr6P0JjbHAK2akdKpZtQpYRVCCPn+73TF5vry1z7TrW6yNUJfrSO/+SqnpO8oWZy5DWTvLbmkPCcQt07dYBLbg6Sm1CZlhYqcyohJ46jZ80WPmBZvnV7pVH6",
+    "C2lbSD3skWOd9pq7ya4rjDdHyfVq8tnpmZfA6LuI1TQOHZ5UR4Fjx7AK/3q79rNtb+3RSC/tI3WZum9x3m7YFmsnLNy77dV/VjyNTvM4lmVyUaUDlz7F6dfD9+39NEyCKgRRxPehWHCC",
+    "hSTXg3BlicidaXxnXlVYIxGKG6Mxt5cPoB5tA0VLfTgzIyIOOCQO8kKzEV1bo/N9xUHpV/9aZ9bjoRXVLNbEEZGrSfhSGhLo9jxpS/941kAOEnPRrnqo9tuMiCvm9kY+iRY9Ya3cEtgN",
+    "cSn4QT/3tCL0bl0axxtFZhWvRPfgqR1KJQbjg3t/4K3pmxDgpT65YkZ/yKTC/A811BsPCFH01fBaIebbi8Ha357XJ0nEYzQNe89I2TGlL5jx2x9ZgpmOejlxYAcEFLiV6Hn82ayD5TEE",
+    "hGBvLUNuR/Sg1ZiaFjPFR/gD2IuMPW6HkRq59kGws1tFsSEES13djSv5s/AcnBjnRIgFkO/KS+i057rJu8CtD4bKjeQL+AjZM6Pr61EnRPrA4tbu4BYyIZSzxgAAv4hn9qn/1NpYdJCQ",
+    "JwALAQAAXAcAAAJA4Ip9kZyeXR01BQAgAAAAYS50eHQAwIem5aPVMrMLxFU/oWMgEdi9HmYFTR41jRMv4BvJ7pFGl7xR92anl9Dtb1oa2NZCSn88/rLOHoSOx8q+0n8Ubht/EFKFGvGE",
+    "4URvzccZPes7WfiLnll2SSXWO+pBptAzh0ThNbBZqLaN4dNtf0osTVEQ+OaIxM3Bms2ZyDpyYGH4OeSgewEb8MBa0eiqnYQPqQzVKy0aBhy4srDV7sVASBNhT/F9EoNbjCS822GcHqps",
+    "jVxVvATQlcqLOGxnTeLuUvIWIrMoVJWKpD5RCZVCCqjXCK8WGSqdGfu160vWW1GdZDjHUcy1Q07FUarXMPD72LDk2clxIoIQoUIJIQr5VMjQUdgAv4hn9qn/1IWMdJCQJwAZAAAAXQAA",
+    "AAINxp/SkZyeXR01BQAgAAAAei50eHQAwIev4buLO2DRnWO/Ss2C4QoqAL+IZ/ap/9TEPXsAQAcA",
+]
+const RAR5_LZ: [str; 12] = [
+    "UmFyIRoHAQAJ78hvCwEFBwQGAQGAgIAAmfAdnDkCAyP8AAKAACBzhzVrgAUABWVtcHR5IgIA3Q6JF3aTP0PH0DKwipF+JXQfiqmhLBLhysiAFQDyyk/G5XkghURVIvRgh+1EeLrIks0T",
+    "ULURCzUUkNMNFRCTCRSQkwkPw8ssr6vM3iaiKhIviRTRE1EQkRTRFJCUkVMR4pIRkiKSoaIikSn4zPy9Y53vvhvd73d731NKV/yvwDu+3O93Mzczm5mbnvx/Pluczczd5mc5z+04bn4q",
+    "suSETDkCAyPXAwLwFSBzhzVrwAUABXQuYmluIgIAL8LJTubzI0Gk5F8jGwFPWWzlWXN43FDRcwQ5ZrPNqdNMxNMB+4AIAFAdxeW9lYe/2eit8jfv1HZ63SpObyeLwaHdbaenJiT12s1O",
+    "n0sXE5vL5WDx0A+ssJdW3z+Pu9XnrKrw93tU3V6PP5fI4m/3u5bbPYs9frY+OjNHoM7moXKZHG4p8w7i4tLH4V9d5qvxeDuU/XpehzuVRcPfbvbz7SZlZKQ1Wo02iz8RmMtksfAv2Iw3",
+    "+9eUFfHCz8pgU8yQgu9KVNq4EvUvCrwpHWbwuE6Hl2NCCkmnBd0UqbVwIOpQVclI6zcpeWfh5cDQgpJpwX9ilTauBB1KCrcpLdNJA0PPqNCCnmU4LtilTauBB1KCrUpLVNJA0PLQaEFP",
+    "MpwXZlKm1cCDqUFWRSWSaSBoYh/V8/F44/k784wYWnGAk7j9lE4/UPuMHzl+zV+jP/8eMu8/oI1b+hAetznJ2IRN2GrfIBCeggo4UG+eC5jAiJAGsuFPPhhaEI/jh06QGVME1UhW1gaS",
+    "vdJ/pfZnEMWhTPw5FQYN8yEjoQtI4ONJBEzge3cBRcII3mAy6geOoda6q+yUrktsL7H+6dKUYFD0wSeN4YO3FBTRodiRCnmgqaAK3gB8qMGVKENUBH1QbyuS2wvss7oIjE4xCgyA43hw",
+    "gosJ6ODyyQBbGUbmOQIDI+kCAtwOIHOHNWvABQAFYS50eHQiAgA+tIpAAv3VjZvzqXRrF6DRuSdgtHHksL14NFT7njSb005wZQFtsJnaM4SYayeyefEu0m5Zm1Wa20zOyzRsd6RZzsxM",
+    "zrlHJtZVyr7VmvXWrOWhFFYnpF2ZUSKORfvJSbaNHKw6UPF0uT3WpqdrJTRwkKdIzyXkhE4DLWlZwVZAhE8OHgwiwX0bBtbyJ4+pjx1IkbRCnxIPCxIgIuLI1LfpQFqLbZbvSgd2snQX",
+    "OaCFe0LhByvkaXamx5UbZqMhtWdpr1RMCSDtjqfOp5VNq/DHA+pPxdWhZNtjRotjHsboMnuRjom1FKs6ukhRfsdJq7kDonVsEnyePDCgwQDnuZQ6wbKJknq0aLqPV0SFwibsKN8abU7t",
+    "Hhgg6YO+h3Rw6AT2SqvCJjpXHYybytWk0fyTU/N3+nuJvZ1dbkdupiplIU9uGVITi3tM9aIGRCdayw24raRTearlVdIYphFiGh9s088ispoUoVez0Re9rg+w+JZJNiE9XNvHCX4MHcLB",
+    "zRf/UhvOzevDyWqko4upOQIDI40AAt0AIHOHNWvABQAFei50eHQiAgAqNSYdZ4ujKDl8AXzL+COXHTcySFm9OFe/YTumO+QmWkERCjw3DmWSX1HAiYAdd1ZRAwUEAA==",
+]
+
+priv fn fixture(rows: [str]) -> Vec<u8> fails { std.Malformed } {
+    let text = ""
+    for row in rows { text.push(row) }
+    std.enc.base64_decode_vec(text, .Standard)?
+}
+
+@derive(Copy)
+priv enum Broken { Header, Data }
+
+/// Lists and decodes a whole archive held in memory, feeding `step` bytes at a time. Answers the names.
+priv fn unpack_all(d: [u8], step: u64) -> str fails { Broken } {
+    let kind = kind_of(d)
+    let r = RarReader.new(kind)
+    let at = r.start()
+    loop {
+        match r.step(d[at..], at, d.len(), Limits {}) catch { _ => fail .Header } {
+            .Next { at: next } => at = next
+            .Need { .. } => fail .Header
+            .End { .. } => break
+        }
+    }
+    let u = Unpacker.new()
+    let names: Vec<str> = []
+    for i in 0..r.entries.len() {
+        let e = r.entries[i]
+        names.push("${e.name}:${e.size}")
+        let from = e.header_at
+        let end = from + e.packed
+        let crc: u32 = 0
+        let blake = Blake2sp.new()
+        let size: u64 = 0
+        if e.method != METHOD_STORED && e.packed > 0 {
+            u.begin(kind is .Rar5, r.info[i].solid, r.info[i].dictionary) catch { _ => fail .Data }
+            let more = true
+            while more {
+                while u.is_hungry() {
+                    if from == end { u.end_input(); break }
+                    let n = std.num.min<u64>(step, end - from)
+                    u.feed(d[from..from + n])
+                    from += n
+                }
+                let out: Vec<u8> = []
+                more = u.run(e.size, mut out) catch { _ => fail .Data }
+                crc = std.hash.crc32_from(crc, out)
+                blake.update(out)
+                size += out.len()
+            }
+        }
+        if size != e.size || (r.info[i].has_crc && crc != e.crc) { fail .Data }
+        if !r.info[i].blake.is_empty() && blake.finish() != r.info[i].blake { fail .Data }
+    }
+    std.text.join(names, " ")
+}
+
+test "solid RAR 4 and RAR 5 archives decode to the stored checksums" {
+    let names = "a.txt:1884 empty:0 t.bin:2800 z.txt:93"
+    for d in [fixture(RAR4_LZ)?, fixture(RAR4_TEXT)?, fixture(RAR5_LZ)?] {
+        for step in [1u64, 97, 100_000] {
+            let found = unpack_all(d, step)?.split(" ")
+            found.sort()
+            assert std.text.join(found, " ") == names
+        }
+    }
+}
+
+test "damaged RAR data fails instead of trapping" {
+    let truncated: u64 = 0
+    for d in [fixture(RAR4_LZ)?, fixture(RAR4_TEXT)?, fixture(RAR5_LZ)?] {
+        let expected = unpack_all(d, 100_000)?
+        let i: u64 = 8
+        while i < d.len() {
+            assert (try unpack_all(d[0..i], 100_000)) is .Err(_)
+            truncated += 1
+            let changed = d.clone()
+            changed[i] = changed[i] ^ 0x24
+            // A few bits are padding, so a change may also go unnoticed. It must never trap.
+            if (try unpack_all(changed, 100_000)) is .Ok(names) { assert names == expected }
+            i += 13
+        }
+    }
+    assert truncated > 100
+}
+
+test "BLAKE2sp matches its published value for no input" {
+    assert std.enc.hex_str(Blake2sp.new().finish()) == "dd0e891776933f43c7d032b08a917e25741f8aa9a12c12e1cac8801500f2ca4f"
+}
+
+test "RAR block numbers and headers are bounded" {
+    let limits = Limits {}
+    // A header may not claim more than the file holds, and a number may not run past 64 bits.
+    for head in [b"\x00\x00\x00\x00\xff\xff\x7f\x01\x00".to_vec(), b"\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01".to_vec()] {
+        let r = RarReader.new(.Rar5)
+        assert (try r.step(head, 0, head.len(), limits)) is .Err(.Malformed { .. })
+    }
+}

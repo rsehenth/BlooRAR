@@ -2,12 +2,14 @@ Package {
     name: "bloorar.gui"
     version: "0.0.1"
     entry: "bloorar.gui.main"
-    caps: [.Fs, .Clock, .Scheduler]
+    caps: [.Env, .Fs, .Clock, .Scheduler]
     ffi: Ffi {
-        symbols: ["blood_win_system_appearance", "GetActiveWindow", "GetProcessHeap", "HeapAlloc",
-            "HeapFree", "memcpy", "lstrcpynW", "GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError",
-            "CoInitializeEx", "GetUserDefaultUILanguage", "CoUninitialize", "SHBrowseForFolderW", "SHGetPathFromIDListEx", "CoTaskMemFree"]
-        windows: Link { lib_dirs: ["."], libs: ["icon_res", "comdlg32", "shell32", "ole32", "user32", "kernel32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        symbols: ["blood_win_system_appearance", "blood_win_hwnd_for_host", "DwmSetWindowAttribute", "GetActiveWindow", "GetProcessHeap", "HeapAlloc",
+            "HeapFree", "memcpy", "GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError",
+            "CoInitializeEx", "GetUserDefaultUILanguage", "CoUninitialize", "SHBrowseForFolderW", "SHGetPathFromIDListEx", "CoTaskMemFree",
+            "memset", "GetModuleHandleW", "DialogBoxIndirectParamW", "EndDialog", "SetWindowLongPtrW", "GetWindowLongPtrW", "SendDlgItemMessageW",
+            "GetDlgItemTextW", "SetDlgItemTextW", "WideCharToMultiByte", "bloorar_password_proc", "GetTickCount64", "IsIconic", "ShowWindow", "SetForegroundWindow", "bloorar_drop_*", "bloorar_drag_*"]
+        windows: Link { c_sources: ["win_drag.c"], c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE"], lib_dirs: ["."], libs: ["icon_res", "dwmapi", "comdlg32", "shell32", "ole32", "user32", "kernel32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
         Dep { name: "bloorar.engine", caps: [] }

@@ -1,9 +1,10 @@
 # BlooRAR engineering instructions
 
-- Write application code in Blood. Use the official Blood skill for the pinned toolchain before changing Blood code or package grants. The bundled copy is in `.claude/skills/blood`.
+- Blood is the main language of BlooRAR. Components in other languages may be used when they bring compatibility, security or another justified technical benefit. Use the official Blood skill for the pinned toolchain before changing Blood code or package grants. The bundled copy is in `.claude/skills/blood`.
 - Preserve the `workspace.blood` compiler pin and the verified entries in `package.lock`. Use `blood --frozen check --offline` after fetching dependencies and `blood --frozen test --offline` for regression checks.
 - Keep the archive engine free of filesystem and process capabilities. Use typed effects and linear ownership in services. Keep CLI and GUI behavior aligned through the service layer.
-- Prefer first-party Blood libraries. Keep GUI rendering in `pkg/ui`. Restrict native bindings to OS integration. Application code must not use Rust, C++, Electron, Qt, Tauri, WebView, or external archive engines.
+- Prefer first-party Blood libraries. Keep GUI rendering in `pkg/ui`. Restrict native bindings to OS integration and to external components documented as below. Do not use Electron, Qt, Tauri or WebView.
+- Before adding an external component, evaluate and document its origin, license, maintenance, security, platforms and effect on the build. Do not add a dependency with significant distribution restrictions without first presenting the impact to the owner.
 - Treat archive metadata and output paths as untrusted. Preserve bounded decoding and exclusive output publication. Report compatibility problems explicitly.
 - Keep interface text available in EN-US and PT-BR. Write technical documentation in English. Preserve the crimson, graphite, and white identity and the Light, Dark, and Auto theme choices.
 - Use small, high-value regression tests. Use external tools only for independent test and benchmark comparisons. Keep vendor executables out of project deliverables.
@@ -26,3 +27,11 @@ Prioritize test quality and meaningful risk coverage over test count. Add or upd
 Avoid duplicate, trivial or implementation-mirroring tests. Reuse existing coverage where appropriate. Run the checks relevant to each change, and repeat or broaden testing when new changes, failures or unresolved risks justify it.
 
 Do not remove valuable existing tests simply to reduce their number.
+
+## Accessibility testing
+
+Do not run Narrator tests, in any phase: do not start Narrator, send its shortcuts, or capture announced text or clipboard contents.
+
+Test accessibility by inspecting the UI Automation tree, keyboard behavior and focus. Act only on BlooRAR's own window, without controlling other windows or interrupting the owner's use of the computer.
+
+Do not claim screen reader validation.

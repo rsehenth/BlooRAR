@@ -1,0 +1,122 @@
+namespace bloorar.services
+
+test "CNG matches the published vectors, whatever the pieces the data comes in" {
+    provide { WinCrypt } {
+        // RFC 7914, section 11.
+        let out = std.bytes.Bytes.zeroed(32)
+        derive(b"passwd", b"salt", 1, mut out)?
+        assert std.enc.hex_str(out.view_of()) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+
+        // NIST SP 800-38A, F.2.6. Input pieces also exercise an incomplete final block in each call.
+        let sealed = std.enc.hex_decode_vec("f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b")?
+        let secret = std.enc.hex_decode_vec("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")?
+        let iv = std.enc.hex_decode_vec("000102030405060708090a0b0c0d0e0f")?
+        let k = RarKeys.new(0)
+        defer { k.close() }
+        k.keys.push(RarKey { lock: bloorar.engine.RarLock { rounds: 0, salt: [], check: [] }, aes: std.bytes.Bytes.from_vec(move secret), mac: std.bytes.Bytes.new() })
+        for step in [64u64, 1, 15, 16, 17, 33] {
+            let c = Cipher.new(k, 0, iv)?
+            defer { c.close() }
+            let plain = std.bytes.Bytes.new()
+            let at: u64 = 0
+            while at < sealed.len() {
+                let piece = std.bytes.Bytes.new()
+                let end = std.num.min<u64>(at + step, sealed.len())
+                piece.push_bytes(sealed.view_of()[at..end])
+                c.open(mut piece)?
+                plain.push_bytes(piece.view_of())
+                at = end
+            }
+            assert c.rest.is_empty()
+            assert c.iv.view_of() == sealed.view_of()[48..64]
+            assert std.enc.hex_str(plain.view_of()) == "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+        }
+    }
+}
+
+/// Two stored files under hidden names, made with RAR 7.30 -hp and the password below.
+const HIDDEN: str = "UmFyIRoHAQDv/2PGIQQAAAEPZNW2im8P5sOOPtN+aLadozuSeiASX8gbmSGGC/vWWzt6RVTjDlWDmx00zGEPXSbIW3iVvgrN9XR0WgReTZte1U/y8xP93LQTL2Ac8jdUO3Ml90O/0KWuMGvyJqBL5EP/Uz3UvTbg0wvUxktBtdD4IOXl3wi5toNQV0Y/Z511rWHoIBB5xwFFE8PDBqSL9TLL5jwRYjXQIMeubFZABiJNmNytj0DQRWJs9MLU1VRVb9ePNFIaNUVYkn7SSWRUO1kVhlnSPL//CCYHUFoqi2iv5+hxROZHHlk9Js8GitJw+NypO0XEzIIYU/L865ZmIQkcmXVpvMROOakN1/H6/MxA+wQ8CHRsMzpc/Tz/qgiX4CG3lRCSkcRnnsrOFu8fdRs4iuVrg09cmBHnizHu7YXcf3rO6E2AYWvEAQY9KTddLF3ESQPFx3K+bKg1hez/Jf2mADvFq3E7eS0EN4ACwWkZ69GRT6Jfah46B/76/XavooQul1b5qZ18hkEIVVs="
+const PASSWORD: str = "senha é 😀"
+
+/// `HIDDEN` with one byte of its encryption header changed and that header's checksum made right.
+priv fn altered(at: u64, value: u8) -> Vec<u8> fails { std.Malformed } {
+    let d = std.enc.base64_decode_vec(HIDDEN, .Standard)?
+    d[at] = value
+    let crc = std.hash.crc32_from(0, d.view_of()[12..46])
+    for i in 0..4u64 { d[8 + i] = ((crc >> (i * 8).to_u32()) & 0xff).to_u8() }
+    d
+}
+
+test "a password opens hidden names, and a wrong, missing, unusable or too costly one stops before decoding" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, WinCrypt, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let limits = bloorar.engine.Limits {}
+        let right = std.bytes.of_str(PASSWORD)
+        std.sys.Fs.write("h.rar", altered(9, 0)?)?
+        let l = list("h.rar", limits, right)?
+        assert l.entries.len() == 2 && l.entries[0].name == "a.txt"
+        let progress = Progress.new()
+        defer { progress.close() }
+        let report = verify(l, right, progress)?
+        assert report.problems.is_empty() && report.files == 2 && report.bytes == 38
+        progress.reset()
+        assert (try verify(l, b"senha", progress)) is .Err(.WrongPassword { .. })
+        progress.cancel()
+        assert (try verify(l, right, progress)) is .Err(.Cancelled)
+
+        assert (try list("h.rar", limits, b"")) is .Err(.PasswordNeeded { .. })
+        assert (try list("h.rar", limits, b"senha")) is .Err(.WrongPassword { .. })
+        assert (try list("h.rar", limits, b"\xff")) is .Err(.BadPassword)
+        // 64 emoji are 128 UTF-16 units, one more than RAR uses.
+        assert utf16_len(std.bytes.of_str("${"😀".repeat(63)}a")) == 127 && utf16_len(std.bytes.of_str("😀".repeat(64))) == 128
+
+        // Past the limit nothing may be derived, right password or not.
+        std.sys.Fs.write("costly.rar", altered(17, 21)?)?
+        assert (try list("costly.rar", limits, right)) is .Err(.KeyCost { .. })
+
+        // With a check value that fails its own checksum a wrong password cannot be told from damage.
+        std.sys.Fs.write("unsure.rar", altered(45, 0)?)?
+        assert list("unsure.rar", limits, right)?.entries.len() == 2
+        assert (try list("unsure.rar", limits, b"senha")) is .Err(.PasswordOrDamage { .. })
+    }
+}
+
+test "different salts share one allowance, and equal ones are derived once" {
+    provide { WinCrypt } {
+        let k = RarKeys.new(KEY_ROUNDS_MIN)
+        defer { k.close() }
+        let progress = Progress.new()
+        defer { progress.close() }
+        let first = bloorar.engine.RarLock { rounds: 4, salt: Vec.filled(16, 1u8), check: [] }
+        assert k.add(first, b"a", "x", progress)? == 0 && k.add(first, b"a", "x", progress)? == 0
+        let second = bloorar.engine.RarLock { rounds: 4, salt: Vec.filled(16, 2u8), check: [] }
+        assert (try k.add(second, b"a", "x", progress)) is .Err(.KeyCost { .. })
+    }
+}
+
+/// Two stored files under hidden names, made with RAR 6.24 -ma4 -hp and the same password.
+const HIDDEN4: str = "UmFyIRoHAM6Zc4AADQAAAAAAAABUKyErS8sMTpJHBaPdJohe9z/2V65GKikYmef9rO8w05P1jNPjNOfk2/xCmiAc/05AXoUlZcBLg46kvvTsNIPTANA/IW4fzu9yvELVCgNWH6dbQQ2Er2NPVCshK0vLDE4tUTpbxhDhQd1q5Jk1/0lhWy4Y72jxuKBlCaXJ0GAUUmt7/g+SoQcpcu7bBihx3SjsjRUuMv2BSKxvl59ifCK6VCshK0vLDE6cFdhMBR8bnVfK6eVjoG1i"
+
+test "RAR 4 keys come from passwords of up to 28 units, and a wrong one is not told from damage" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, WinCrypt, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        // Computed apart from BlooRAR, for a password that fills the SHA-1 block.
+        let aes = std.bytes.Bytes.zeroed(16)
+        let iv = std.bytes.Bytes.zeroed(16)
+        let longest = "${"é😀".repeat(9)}x"
+        derive_old(std.bytes.of_str(longest), std.enc.hex_decode_vec("0001020304050607")?, mut aes, mut iv)?
+        assert std.enc.hex_str(aes.view_of()) == "3b270b7b9c3605bf66abe52f3feaf16b"
+        assert std.enc.hex_str(iv.view_of()) == "50de9aab55decfa4ea66d43184f2116c"
+
+        let limits = bloorar.engine.Limits {}
+        let right = std.bytes.of_str(PASSWORD)
+        std.sys.Fs.write("h4.rar", std.enc.base64_decode_vec(HIDDEN4, .Standard)?)?
+        let l = list("h4.rar", limits, right)?
+        assert l.entries.len() == 2 && l.entries[1].name == "b.txt"
+        let progress = Progress.new()
+        defer { progress.close() }
+        let report = verify(l, right, progress)?
+        assert report.problems.is_empty() && report.files == 2 && report.bytes == 34
+        assert (try list("h4.rar", limits, b"")) is .Err(.PasswordNeeded { .. })
+        assert (try list("h4.rar", limits, b"senha")) is .Err(.PasswordOrDamage { .. })
+        assert (try list("h4.rar", limits, std.bytes.of_str("${longest}x"))) is .Err(.LongPassword { .. })
+    }
+}

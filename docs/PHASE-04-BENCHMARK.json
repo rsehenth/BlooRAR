@@ -1,0 +1,513 @@
+{
+ "rar5-normal": {
+  "files": 2618,
+  "bytes": 246726690,
+  "archive_bytes": 67349298,
+  "verify bloorar": {
+   "seconds": [
+    1.86,
+    1.98,
+    1.876
+   ],
+   "peak_working_set_mib": [
+    39.465,
+    39.461,
+    39.465
+   ],
+   "peak_commit_mib": [
+    38.379,
+    38.375,
+    38.375
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    1.372,
+    1.436,
+    1.584
+   ],
+   "peak_working_set_mib": [
+    55.293,
+    55.207,
+    55.242
+   ],
+   "peak_commit_mib": [
+    43.984,
+    43.961,
+    43.984
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    6.711,
+    6.119,
+    6.379
+   ],
+   "peak_working_set_mib": [
+    40.148,
+    40.152,
+    40.203
+   ],
+   "peak_commit_mib": [
+    38.508,
+    38.52,
+    38.387
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    4.513,
+    4.037,
+    3.706
+   ],
+   "peak_working_set_mib": [
+    55.281,
+    55.25,
+    55.254
+   ],
+   "peak_commit_mib": [
+    43.961,
+    44.0,
+    43.945
+   ]
+  }
+ },
+ "rar5-solid": {
+  "files": 2618,
+  "bytes": 246726690,
+  "archive_bytes": 62296529,
+  "verify bloorar": {
+   "seconds": [
+    1.871,
+    1.703,
+    1.781
+   ],
+   "peak_working_set_mib": [
+    39.461,
+    39.477,
+    39.82
+   ],
+   "peak_commit_mib": [
+    38.785,
+    38.695,
+    38.656
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    1.426,
+    1.266,
+    1.452
+   ],
+   "peak_working_set_mib": [
+    55.141,
+    55.164,
+    55.137
+   ],
+   "peak_commit_mib": [
+    42.945,
+    42.973,
+    42.922
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    6.108,
+    6.495,
+    6.109
+   ],
+   "peak_working_set_mib": [
+    40.555,
+    40.559,
+    40.523
+   ],
+   "peak_commit_mib": [
+    39.34,
+    39.109,
+    39.102
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    3.74,
+    3.434,
+    3.899
+   ],
+   "peak_working_set_mib": [
+    55.172,
+    55.16,
+    55.137
+   ],
+   "peak_commit_mib": [
+    42.977,
+    42.953,
+    42.922
+   ]
+  }
+ },
+ "rar5-stored": {
+  "files": 2618,
+  "bytes": 246726690,
+  "archive_bytes": 247062483,
+  "verify bloorar": {
+   "seconds": [
+    0.462,
+    0.503,
+    0.534
+   ],
+   "peak_working_set_mib": [
+    6.598,
+    6.598,
+    6.695
+   ],
+   "peak_commit_mib": [
+    5.156,
+    5.176,
+    5.227
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    0.354,
+    0.332,
+    0.304
+   ],
+   "peak_working_set_mib": [
+    16.469,
+    16.469,
+    16.457
+   ],
+   "peak_commit_mib": [
+    3.598,
+    3.594,
+    3.582
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    4.809,
+    6.515,
+    4.855
+   ],
+   "peak_working_set_mib": [
+    7.086,
+    7.082,
+    7.098
+   ],
+   "peak_commit_mib": [
+    5.438,
+    5.43,
+    5.434
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    2.612,
+    2.641,
+    2.159
+   ],
+   "peak_working_set_mib": [
+    16.555,
+    16.535,
+    16.527
+   ],
+   "peak_commit_mib": [
+    3.68,
+    3.637,
+    3.648
+   ]
+  }
+ },
+ "rar4-normal": {
+  "files": 2618,
+  "bytes": 246726690,
+  "archive_bytes": 69624518,
+  "verify bloorar": {
+   "seconds": [
+    1.854,
+    1.894,
+    1.819
+   ],
+   "peak_working_set_mib": [
+    11.387,
+    11.43,
+    11.375
+   ],
+   "peak_commit_mib": [
+    10.324,
+    10.328,
+    10.332
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    1.458,
+    1.457,
+    1.587
+   ],
+   "peak_working_set_mib": [
+    19.828,
+    19.75,
+    19.816
+   ],
+   "peak_commit_mib": [
+    7.91,
+    7.926,
+    7.977
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    6.15,
+    6.325,
+    6.405
+   ],
+   "peak_working_set_mib": [
+    12.156,
+    12.145,
+    12.277
+   ],
+   "peak_commit_mib": [
+    10.434,
+    10.434,
+    10.461
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    3.804,
+    3.729,
+    3.812
+   ],
+   "peak_working_set_mib": [
+    19.723,
+    19.844,
+    19.75
+   ],
+   "peak_commit_mib": [
+    7.891,
+    7.938,
+    7.902
+   ]
+  }
+ },
+ "rar4-solid": {
+  "files": 2618,
+  "bytes": 246726690,
+  "archive_bytes": 65962375,
+  "verify bloorar": {
+   "seconds": [
+    1.762,
+    1.682,
+    1.856
+   ],
+   "peak_working_set_mib": [
+    11.426,
+    11.434,
+    11.438
+   ],
+   "peak_commit_mib": [
+    10.695,
+    10.684,
+    10.688
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    1.929,
+    1.384,
+    1.741
+   ],
+   "peak_working_set_mib": [
+    19.621,
+    19.625,
+    19.707
+   ],
+   "peak_commit_mib": [
+    6.824,
+    6.848,
+    6.895
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    6.883,
+    7.043,
+    6.239
+   ],
+   "peak_working_set_mib": [
+    12.156,
+    12.566,
+    12.512
+   ],
+   "peak_commit_mib": [
+    10.988,
+    11.016,
+    11.164
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    4.919,
+    4.665,
+    3.763
+   ],
+   "peak_working_set_mib": [
+    19.633,
+    19.715,
+    19.707
+   ],
+   "peak_commit_mib": [
+    6.855,
+    6.875,
+    6.891
+   ]
+  }
+ },
+ "rar4-text-model": {
+  "files": 1,
+  "bytes": 25165824,
+  "archive_bytes": 2728902,
+  "verify bloorar": {
+   "seconds": [
+    2.194,
+    2.467,
+    2.228
+   ],
+   "peak_working_set_mib": [
+    43.957,
+    43.527,
+    44.023
+   ],
+   "peak_commit_mib": [
+    42.508,
+    42.508,
+    42.508
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    1.993,
+    2.188,
+    2.015
+   ],
+   "peak_working_set_mib": [
+    60.68,
+    60.602,
+    60.605
+   ],
+   "peak_commit_mib": [
+    48.375,
+    48.363,
+    48.312
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    2.337,
+    2.252,
+    2.536
+   ],
+   "peak_working_set_mib": [
+    44.164,
+    44.105,
+    44.156
+   ],
+   "peak_commit_mib": [
+    42.59,
+    42.598,
+    42.594
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    2.431,
+    1.989,
+    2.23
+   ],
+   "peak_working_set_mib": [
+    60.617,
+    60.645,
+    60.637
+   ],
+   "peak_commit_mib": [
+    48.371,
+    48.348,
+    48.344
+   ]
+  }
+ },
+ "rar5-small-files": {
+  "files": 5000,
+  "bytes": 15588012,
+  "archive_bytes": 4320873,
+  "verify bloorar": {
+   "seconds": [
+    1.131,
+    1.029,
+    1.179
+   ],
+   "peak_working_set_mib": [
+    7.703,
+    7.707,
+    7.68
+   ],
+   "peak_commit_mib": [
+    7.191,
+    7.184,
+    7.152
+   ]
+  },
+  "verify unrar": {
+   "seconds": [
+    0.334,
+    0.32,
+    0.357
+   ],
+   "peak_working_set_mib": [
+    20.137,
+    20.137,
+    20.117
+   ],
+   "peak_commit_mib": [
+    10.18,
+    10.164,
+    10.16
+   ]
+  },
+  "extract bloorar": {
+   "seconds": [
+    7.072,
+    6.956,
+    7.773
+   ],
+   "peak_working_set_mib": [
+    8.0,
+    7.977,
+    8.0
+   ],
+   "peak_commit_mib": [
+    7.434,
+    7.438,
+    7.434
+   ]
+  },
+  "extract unrar": {
+   "seconds": [
+    3.75,
+    3.49,
+    4.589
+   ],
+   "peak_working_set_mib": [
+    20.137,
+    20.109,
+    20.137
+   ],
+   "peak_commit_mib": [
+    10.18,
+    10.16,
+    10.188
+   ]
+  }
+ }
+}

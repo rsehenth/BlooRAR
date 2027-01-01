@@ -1,0 +1,414 @@
+/// Lists and decodes RAR archives. Planning, names, output and publication are the ones ZIP uses.
+/// How a set of files is followed was checked against rardecode. See docs/THIRD-PARTY-RAR.md.
+namespace bloorar.services
+
+/// Header bytes read ahead at a time.
+const HEADER_STEP: u64 = 8192
+
+/// Lists an archive, or the whole set when `path` is one file of a set, whichever it is.
+priv fn list_rar(fd: std.os.Fd, move file: Origin, kind: bloorar.engine.Kind, limits: bloorar.engine.Limits, password: [u8]) -> Listing
+    needs { std.sys.Fs, std.sys.Clock, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let path = file.path.clone()
+    let len = file.len
+    let keys = RarKeys.new(LIST_ROUNDS)
+    defer { keys.close() }
+    let head = bloorar.engine.RarReader.probe(kind)
+    let _ = scan_rar(mut head, fd, path, len, limits, true, password, mut keys)?
+    let r = bloorar.engine.RarReader.new(kind)
+    let sources: Vec<Origin> = []
+    let total = len
+    if head.split {
+        let .Some(name) = bloorar.engine.rar_volume_name(path, head.numbered) else { fail .PartName { path: path.clone() } }
+        let opened = name.index
+        find_first(mut name)?
+        total = 0
+        loop {
+            let .Some(at) = name.path(r.volume) else { fail .PartName { path: path.clone() } }
+            let (origin, more) = scan_part(mut r, at, kind, limits, password, mut keys)?
+            total += origin.len
+            sources.push(move origin)
+            if !more { break }
+            r.next_volume()
+        }
+        // The set ended before reaching the file that was asked for.
+        if opened >= sources.len() { fail .Archive { path: path.clone(), error: .Sequence } }
+    } else {
+        let _ = scan_rar(mut r, fd, path, len, limits, false, password, mut keys)?
+        sources.push(move file)
+    }
+    r.finish(total, limits) catch { e => fail .Archive { path: path.clone(), error: e } }
+    let bloorar.engine.RarReader { entries, info, .. } = move r
+    for e in mut entries { if e.unix_time is .Some(t) { e.dos_time = dos_stamp(t) } }
+    Listing { path: sources[0].path.clone(), len: total, entries, sources, rar: info }
+}
+
+/// "part10" can belong to "part01" or to "part1": takes the first that exists, longest name first.
+priv fn find_first(mut name: bloorar.engine.RarVolumeName) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let given = name.width
+    let least = "${name.index + 1}".len()
+    loop {
+        let first = name.path(0) ?? ""
+        if std.sys.Fs.exists(first) catch { e => fail io(e) } { return }
+        // A name padded with zeros has only one possible width.
+        if name.width <= 1 || given > least { name.width = given; fail .MissingPart { path: name.path(0) ?? first } }
+        name.width -= 1
+    }
+}
+
+/// Reads the headers of the next file of a set, and says whether another one follows.
+priv fn scan_part(mut r: bloorar.engine.RarReader, path: str, kind: bloorar.engine.Kind, limits: bloorar.engine.Limits, password: [u8], mut keys: RarKeys) -> (Origin, bool)
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let fd = std.sys.Fs.open(path, .Read) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .MissingPart { path: path.clone() }
+        e => fail io(e)
+    }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let origin = origin(fd, path)?
+    let start = read_at(fd, path, 0, std.num.min<u64>(origin.len, 262))?
+    if bloorar.engine.kind_of(start) != kind { fail .Archive { path: path.clone(), error: .Sequence } }
+    let more = scan_rar(mut r, fd, path, origin.len, limits, false, password, mut keys)?
+    (move origin, more)
+}
+
+/// Walks the block headers of one file. `first_only` stops after the archive header.
+priv fn scan_rar(mut r: bloorar.engine.RarReader, fd: std.os.Fd, path: str, len: u64, limits: bloorar.engine.Limits, first_only: bool,
+    password: [u8], mut keys: RarKeys) -> bool
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let cipher = Cipher.none()
+    defer { cipher.close() }
+    let progress = Progress.new()
+    defer { progress.close() }
+    let unsure = false
+    // Decrypted header bytes the next step gets.
+    let need = BLOCK
+    let at = r.start()
+    let from: u64 = 0
+    let held: Vec<u8> = []
+    let want: u64 = HEADER_STEP
+    loop {
+        if at < from || at - from > held.len() || (held.len() - (at - from) < want && from + held.len() < len) {
+            from = at
+            held = read_at(fd, path, at, std.num.min<u64>(want, len - at))?
+        }
+        let bytes = held.view_of()[at - from..]
+        let open = std.bytes.Bytes.new()
+        let sealed = r.seal.is_some()
+        let front = r.span(0)
+        if sealed && bytes.len() >= front + BLOCK {
+            if r.seal is .Some(lock) && lock.old {
+                // Each header brings its salt, nearly always the same one.
+                let n = keys.add(bloorar.engine.RarLock { rounds: 0, salt: bytes[0..front].to_vec(), check: [], old: true }, password, path, progress)?
+                let old = std.mem.replace(mut cipher, Cipher.new(keys, n, [])?)
+                old.close()
+                unsure = true
+            } else { cipher.restart(bytes[0..front]) }
+            open.push_bytes(bytes[front..std.num.min<u64>(r.span(need), bytes.len())])
+            cipher.open(mut open)?
+        }
+        let step = r.step(if sealed { open.view_of() } else { bytes }, at, len, limits) catch {
+            bloorar.engine.Error.Malformed { .. } if unsure => fail .PasswordOrDamage { name: path.clone() }
+            e => fail .Archive { path: path.clone(), error: e }
+        }
+        match step {
+            .Need { bytes: more } => { need = more; want = std.num.max<u64>(r.span(more), HEADER_STEP) }
+            // A header that fits what is left of the buffer needs no new read.
+            .Next { at: next } => {
+                at = next
+                need = BLOCK
+                want = r.span(7)
+                if first_only && r.started { return false }
+                if cipher.handle == 0 && r.seal is .Some(lock) && !lock.old {
+                    let n = keys.add(lock, password, path, progress)?
+                    if keys.keys[n].state is .Wrong { fail .WrongPassword { path: path.clone() } }
+                    unsure = keys.keys[n].state is .Unknown
+                    let old = std.mem.replace(mut cipher, Cipher.new(keys, n, [])?)
+                    old.close()
+                }
+            }
+            .End { more } => return more
+        }
+    }
+}
+
+/// RAR 5 keeps UTC. Lists show local time in the packed form ZIP and RAR 4 use; 0 is unknown.
+priv fn dos_stamp(t: i64) -> u32 needs { std.sys.Clock } {
+    if t < 0 || t > 4_354_819_199 { return 0 } // End of 2107, the last year that fits.
+    let at = std.time.Timestamp { ns: t * 1_000_000_000 }
+    let shown = std.time.local(at) catch { std.sys.IoError { .. } => return 0 }
+    let year = shown.date.year
+    if year < 1980 || year > 2107 { return 0 }
+    let month: u8 = shown.date.month
+    let day: u8 = shown.date.day
+    ((year - 1980).to_u32() << 25) | (month.to_u32() << 21) | (day.to_u32() << 16)
+        | (shown.time.hour.to_u32() << 11) | (shown.time.minute.to_u32() << 5) | (shown.time.second.to_u32() / 2)
+}
+
+/// The chosen entries, plus those a solid archive has to decode first to reach them.
+priv fn rar_needed(l: Listing, chosen: Vec<bool>) -> Vec<bool> {
+    let needed = chosen.clone()
+    let carry = false
+    for k in 0..l.entries.len() {
+        let i = l.entries.len() - 1 - k
+        if l.entries[i].method == bloorar.engine.METHOD_STORED { continue }
+        if carry { needed[i] = true }
+        carry = needed[i] && l.rar[i].solid
+    }
+    needed
+}
+
+/// The window for the solid run entry `i` starts: its largest dictionary, but no more than its data.
+priv fn rar_window(l: Listing, i: u64) -> u64 {
+    let window: u64 = 0
+    let data: u64 = 0
+    let k = i
+    while k < l.entries.len() {
+        if l.entries[k].method != bloorar.engine.METHOD_STORED {
+            if k > i && !l.rar[k].solid { break }
+            window = std.num.max<u64>(window, l.rar[k].dictionary)
+            data += l.entries[k].size
+        }
+        k += 1
+    }
+    std.num.min<u64>(window, data)
+}
+
+/// Streams one entry to `sink`, then checks its size and checksums. Entries of a solid archive must
+/// come in order through the same `from`.
+priv fn decode_rar(l: Listing, i: u64, keys: RarKeys, p: Progress, mut from: RarState, sink: [u8] -> () from { sink } fails E)
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem, E }
+{
+    let e = l.entries[i]
+    let info = l.rar[i]
+    check_stop(p)?
+    let key = keys.of(l, i)?
+    // A hard link or a copy of another entry has a size but no data.
+    if e.is_symlink && e.packed == 0 && e.size > 0 { fail bloorar.engine.Problem.Link { name: e.name.clone() } }
+    let stored = e.method == bloorar.engine.METHOD_STORED
+    if !stored && e.method != bloorar.engine.METHOD_RAR4 && e.method != bloorar.engine.METHOD_RAR5 {
+        fail bloorar.engine.Problem.Method { name: e.name.clone(), method: e.method }
+    }
+    // An empty file can still carry the marker that ends a block of a solid archive.
+    let more = e.size > 0 || e.packed > 0
+    if !stored && more {
+        let window = if info.solid { 0 } else { rar_window(l, i) }
+        // Some writers mark the first file of a solid archive as solid too.
+        let first = info.solid && !rar_continues(l, i)
+        if first { window = rar_window(l, i) }
+        if window > bloorar.engine.RAR_DICTIONARY_MAX { fail bloorar.engine.Problem.Dictionary { name: e.name.clone(), bytes: window } }
+        from.unpacker.begin(e.method == bloorar.engine.METHOD_RAR5, info.solid && !first, window) catch { _ => fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
+    }
+    from.start(l, i, keys)?
+    let input = std.bytes.Bytes.with_capacity(if e.packed < STEP { e.packed } else { STEP })
+    let out = Vec.with_capacity<u8>(STEP)
+    let crc: u32 = 0
+    let blake = bloorar.engine.Blake2sp.new()
+    let written: u64 = 0
+    while more {
+        check_stop(p)?
+        out.clear()
+        if stored {
+            more = from.read(l, i, keys, mut input)?
+        } else {
+            while from.unpacker.is_hungry() {
+                let another = from.read(l, i, keys, mut input)?
+                from.unpacker.feed(input.view_of())
+                if !another { from.unpacker.end_input(); break }
+            }
+            more = from.unpacker.run(e.size, mut out) catch {
+                bloorar.engine.RarFault.Filter if !from.unsure => fail bloorar.engine.Problem.Method { name: e.name.clone(), method: e.method }
+                _ => fail blame(l, i, keys, p, mut from)
+            }
+        }
+        let bytes: [u8] = if stored { input.view_of() } else { out.view_of() }
+        let room = e.size - written
+        // Stored data ends with what fills up its last AES block.
+        if stored && key.is_some() && bytes.len() > room && bytes.len() - room < BLOCK { bytes = bytes[0..room] }
+        if bytes.len() > room { fail from.wrong(e.name) }
+        if info.has_crc { crc = std.hash.crc32_from(crc, bytes) }
+        if !info.blake.is_empty() { blake.update(bytes) }
+        sink(bytes)?
+        written += bytes.len()
+        let _ = p.done.fetch_add(bytes.len(), .Relaxed)
+    }
+    if written != e.size || (info.has_crc && keys.crc(key, info.keyed, crc)? != e.crc)
+        || (!info.blake.is_empty() && keys.blake(key, info.keyed, blake.finish())? != info.blake) {
+        fail from.wrong(e.name)
+    }
+}
+
+/// Decoding can fail before the end of the part that is wrong, so reads the parts again to name it.
+priv fn blame(l: Listing, i: u64, keys: RarKeys, p: Progress, mut from: RarState) -> bloorar.engine.Problem needs { std.sys.Fs, WinCrypt } {
+    if !l.rar[i].parts.is_empty() {
+        let input = std.bytes.Bytes.new()
+        try {
+            from.start(l, i, keys)?
+            while from.read(l, i, keys, mut input)? { check_stop(p)? }
+        } catch { e => return e }
+    }
+    from.wrong(l.entries[i].name)
+}
+
+/// Decodes one entry after another, from one file or a set. The file stays open and
+/// is read ahead, because opening it for each of thousands of small entries costs more than decoding.
+linear struct RarState {
+    unpacker: bloorar.engine.Unpacker
+    fd: Option<std.os.Fd> = .None
+    /// The file `fd` is, and the bytes held from it, which start at `from`.
+    volume: u64 = 0
+    from: u64 = 0
+    held: std.bytes.Bytes
+    /// What is left of the current entry's part.
+    part: u64 = 0
+    at: u64 = 0
+    end: u64 = 0
+    crc: u32 = 0
+    blake: bloorar.engine.Blake2sp
+    /// Decrypts the current entry, whose key is `key`.
+    cipher: Cipher
+    key: Option<u64> = .None
+    /// Nothing in the archive says whether the password is right.
+    unsure: bool = false
+}
+
+fn RarState.new() -> RarState { RarState { unpacker: bloorar.engine.Unpacker.new(), held: std.bytes.Bytes.new(), blake: bloorar.engine.Blake2sp.new(), cipher: Cipher.none() } }
+
+fn RarState.close(move d: RarState) needs { std.sys.Fs, WinCrypt } {
+    let RarState { fd, cipher, .. } = move d
+    cipher.close()
+    if move fd is .Some(open) { std.sys.Fs.close_quiet(move open) }
+}
+
+/// What to say of contents that came out wrong.
+priv fn RarState.wrong(d: RarState, name: str) -> bloorar.engine.Problem {
+    if d.unsure { .PasswordOrDamage { name: name.clone() } } else { .Damaged { name: name.clone() } }
+}
+
+priv fn RarState.start(mut d: RarState, l: Listing, i: u64, keys: RarKeys) needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem } {
+    d.key = keys.of(l, i)?
+    d.unsure = false
+    let old = std.mem.replace(mut d.cipher, Cipher.none())
+    old.close()
+    if d.key is .Some(n) {
+        d.unsure = keys.keys[n].state is .Unknown
+        let unused = std.mem.replace(mut d.cipher, Cipher.new(keys, n, l.rar[i].iv)?)
+        unused.close()
+    }
+    let len = if l.rar[i].parts.is_empty() { l.entries[i].packed } else { l.rar[i].parts[0].len }
+    d.part = 0
+    d.seek(l, l.rar[i].volume, l.entries[i].header_at, len)?
+}
+
+/// Moves to `len` bytes at `at` of a file of the set.
+priv fn RarState.seek(mut d: RarState, l: Listing, volume: u64, at: u64, len: u64) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    if d.fd.is_none() || d.volume != volume {
+        let next = reopen(l.sources[volume])?
+        let old = std.mem.replace(mut d.fd, .Some(move next))
+        if move old is .Some(open) { std.sys.Fs.close_quiet(move open) }
+        d.volume = volume
+        d.held.clear()
+    }
+    d.at = at
+    d.end = at + len
+    // An entry that failed halfway leaves its sums behind.
+    d.crc = 0
+    d.blake = bloorar.engine.Blake2sp.new()
+}
+
+/// Replaces `input` with the next bytes, decrypted, and says whether more follow. It can come back empty.
+priv fn RarState.read(mut d: RarState, l: Listing, i: u64, keys: RarKeys, mut input: std.bytes.Bytes) -> bool
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let more = d.read_packed(l, i, keys, mut input)?
+    if d.cipher.handle != 0 {
+        d.cipher.open(mut input)?
+        if !more && !d.cipher.rest.is_empty() { fail .Damaged { name: l.entries[i].name.clone() } }
+    }
+    more
+}
+
+/// The same bytes as the archive stores them. A part is checked as soon as it ends, so damage is
+/// blamed on the right file.
+priv fn RarState.read_packed(mut d: RarState, l: Listing, i: u64, keys: RarKeys, mut input: std.bytes.Bytes) -> bool
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let name = l.entries[i].name
+    let info = l.rar[i]
+    let file = l.sources[d.volume]
+    input.clear()
+    if d.at < d.end {
+        if d.at < d.from || d.at >= d.from + d.held.len() {
+            d.held.clear()
+            d.from = d.at
+            let .Some(fd) = d.fd else { fail .Damaged { name: name.clone() } }
+            fill(fd, file.path, name, d.at, file.len, mut d.held)?
+        }
+        let start = d.at - d.from
+        input.push_bytes(d.held.view_of()[start..start + std.num.min<u64>(d.end - d.at, d.held.len() - start)])
+    }
+    d.at += input.len()
+    if info.parts.is_empty() { return d.at < d.end }
+    let part = info.parts[d.part]
+    if part.has_crc { d.crc = std.hash.crc32_from(d.crc, input) }
+    if !part.blake.is_empty() { d.blake.update(input.view_of()) }
+    if d.at < d.end { return true }
+    let blake = std.mem.replace(mut d.blake, bloorar.engine.Blake2sp.new())
+    if (part.has_crc && keys.crc(d.key, part.keyed, d.crc)? != part.crc)
+        || (!part.blake.is_empty() && keys.blake(d.key, part.keyed, blake.finish())? != part.blake) {
+        fail .DamagedPart { name: name.clone(), path: file.path.clone() }
+    }
+    d.part += 1
+    if d.part == info.parts.len() { return false }
+    let next = info.parts[d.part]
+    d.seek(l, next.volume, next.at, next.len)?
+    true
+}
+
+/// Entries of one worker's job. Few enough to share the work, enough to reuse the open file.
+const RAR_BATCH: u64 = 16
+/// The largest window an entry decoded beside others may need.
+const RAR_SHARED_WINDOW: u64 = 4_194_304
+
+/// Splits the wanted entries into batches that can be decoded side by side. The first batch has the
+/// ones that must go one at a time and in order: solid runs, large windows, and RAR 4, whose text
+/// model asks for its memory only once decoding starts.
+priv fn rar_batches(l: Listing, wanted: Vec<bool>) -> Vec<Vec<u64>> {
+    let free = Vec.filled(l.entries.len(), false)
+    // Whether the next compressed entry continues this one.
+    let continued = false
+    for k in 0..l.entries.len() {
+        let i = l.entries.len() - 1 - k
+        let e = l.entries[i]
+        let stored = e.method == bloorar.engine.METHOD_STORED
+        free[i] = stored || (e.method == bloorar.engine.METHOD_RAR5 && !continued && !l.rar[i].solid
+            && std.num.min<u64>(l.rar[i].dictionary, e.size) <= RAR_SHARED_WINDOW)
+        if !stored { continued = l.rar[i].solid }
+    }
+    let batches: Vec<Vec<u64>> = [[]]
+    for i in 0..wanted.len() {
+        if !wanted[i] { continue }
+        if !free[i] { batches[0].push(i); continue }
+        if batches.len() == 1 || batches[batches.len() - 1].len() == RAR_BATCH { batches.push([]) }
+        let last = batches.len() - 1
+        batches[last].push(i)
+    }
+    batches
+}
+
+/// Puts what the batches found back in archive order.
+priv fn in_order(count: u64, move batches: Vec<Vec<(u64, Result<Outcome, bloorar.engine.Problem>)>>) -> Vec<Result<Outcome, bloorar.engine.Problem>> {
+    let slots = Vec.with_capacity<Option<Result<Outcome, bloorar.engine.Problem>>>(count)
+    for _ in 0..count { slots.push(.None) }
+    for batch in move batches { for (i, found) in move batch { slots[i] = .Some(move found) } }
+    let results: Vec<Result<Outcome, bloorar.engine.Problem>> = []
+    for slot in move slots { if move slot is .Some(found) { results.push(move found) } }
+    results
+}
+
+/// Whether compressed data comes before entry `i`.
+priv fn rar_continues(l: Listing, i: u64) -> bool {
+    for k in 0..i { if l.entries[i - 1 - k].method != bloorar.engine.METHOD_STORED { return true } }
+    false
+}

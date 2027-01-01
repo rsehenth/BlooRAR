@@ -1,0 +1,43 @@
+namespace bloorar.services
+
+priv fn member(name: str, size: u64) -> bloorar.engine.Entry {
+    bloorar.engine.Entry {
+        name: name.clone(), raw_name: [], method: 0, flags: 0, crc: 0, packed: size, size,
+        header_at: 0, end_limit: 0, is_dir: name.ends_with("/"), is_symlink: false, dos_time: 0, unix_time: .None
+    }
+}
+
+/// The planned output paths, in archive order.
+priv fn planned(l: Listing, names: [str], mut refused: Vec<bloorar.engine.Problem>, p: Progress) -> str fails { bloorar.engine.Problem } {
+    let out: Vec<str> = []
+    for x in plan(l, .Only { names: names.to_vec() }, mut refused, p)? { out.push(x.path.clone()) }
+    std.text.join(out, " ")
+}
+
+test "a scope covers folders once and leaves the rest of the archive alone" {
+    let l = Listing { path: "a.zip", len: 0, entries: [member("src/", 0), member("src/a.txt", 10), member("src/x/b.txt", 20), member("src-old/c.txt", 40),
+        member("win\\d.txt", 80), member("../e.txt", 160)] }
+    let p = Progress.new()
+    defer { p.close() }
+    let refused: Vec<bloorar.engine.Problem> = []
+    assert planned(l, ["src/x/b.txt", "src", "src/a.txt"], mut refused, p)? == "src src/a.txt src/x/b.txt"
+    assert p.total.load(.Relaxed) == 30
+    assert planned(l, ["src/x/"], mut refused, p)? == "src/x/b.txt"
+    assert planned(l, ["win"], mut refused, p)? == "win/d.txt"
+    assert planned(l, [], mut refused, p)? == ""
+    assert refused.is_empty()
+    // An unsafe entry is refused by name when it is asked for.
+    assert planned(l, ["..", "src-old"], mut refused, p)? == "src-old/c.txt"
+    assert refused.len() == 1 && refused[0] is .Name { why: .ParentFolder, .. }
+    for name in ["sr", "SRC", "src/none", "", "/", "."] {
+        assert (try planned(l, ["src-old", name.clone()], mut refused, p)) is .Err(.Missing { .. })
+    }
+}
+
+test "a conflict between entries left out still refuses the archive" {
+    let l = Listing { path: "a.zip", len: 0, entries: [member("ok.txt", 1), member("Dup.txt", 1), member("dup.TXT", 1)] }
+    let refused: Vec<bloorar.engine.Problem> = []
+    let p = Progress.new()
+    defer { p.close() }
+    assert (try planned(l, ["ok.txt"], mut refused, p)) is .Err(.Duplicate { .. })
+}

@@ -1,0 +1,29 @@
+namespace bloorar.gui
+
+priv fn pick(tree: Tree, wanted: Vec<str>) -> Vec<bool> {
+    let picks = Vec.filled(tree.items.len(), false)
+    for i in 0..tree.items.len() { if wanted.contains(item_path(tree, i)) { picks[i] = true } }
+    picks
+}
+
+priv fn paths(tree: Tree, items: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in items { out.push(item_path(tree, i)) }
+    out
+}
+
+test "a drag hands over each selected item once and refuses equal names" {
+    let tree = opened(["a/x.txt", "a/sub/y.txt", "b/X.TXT", "c.txt"]).tree
+    // A search can select a folder together with things inside it.
+    let nested = pick(tree, ["a", "a/sub", "a/sub/y.txt", "c.txt"])
+    assert paths(tree, dragged(tree, nested)) == ["a", "c.txt"]
+    assert repeated_name(tree, dragged(tree, nested)) is .None
+    // Windows does not tell these two names apart.
+    assert repeated_name(tree, dragged(tree, pick(tree, ["a/x.txt", "b/X.TXT"]))) is .Some(_)
+}
+
+test "dropped paths keep their Unicode names and reject broken text" {
+    let units = std.utf16.utf8_to_utf16("C:\\é 😀.zip\0D:\\b\0")
+    assert split_paths(units)? == ["C:\\é 😀.zip", "D:\\b"]
+    assert (try split_paths([67u16, 0xd800, 0])) is .Err(_)
+}

@@ -1,0 +1,42 @@
+/// Private Windows staging for Explorer. The lease is held until the synchronous OLE call
+/// returns. A later process can clean abandoned preparation but cannot infer a copy's lifetime.
+namespace bloorar.services
+
+@target(os: "windows")
+pub shareable extern service WinStage {
+    fn open(@ptr temp: [u16], @ptr mut path: [u16], capacity: u64) -> u64 = "bloorar_stage_open"
+    fn handoff(lease: u64) -> u32 = "bloorar_stage_handoff"
+    fn close(lease: u64) -> u32 = "bloorar_stage_close"
+    fn sweep(@ptr temp: [u16]) -> u32 = "bloorar_stage_sweep"
+}
+
+pub linear struct Stage {
+    /// The payload directory is created by the normal extraction job.
+    pub path: str
+    pub lease: u64
+}
+
+pub fn Stage.open(temp: str) -> Stage needs { WinStage } fails { bloorar.engine.Problem } {
+    if temp.is_empty() || temp.contains("\0") { fail invalid(temp) }
+    let capacity = 260u64
+    let units = Vec.filled(capacity, 0u16)
+    let lease = WinStage.open(wide(temp), mut units, capacity)
+    if lease == 0 { fail .Io { path: temp.clone(), kind: .Denied } }
+    let end = 0u64
+    while end < units.len() && units[end] != 0 { end += 1 }
+    let path = std.utf16.utf16_to_utf8_strict(units[0..end]) catch { std.Malformed { .. } => {
+        let _ = WinStage.close(lease)
+        fail invalid(temp)
+    }
+    }
+    Stage { path: move path, lease }
+}
+
+pub fn Stage.close(move s: Stage) -> bool needs { WinStage } {
+    let Stage { path: _, lease } = move s
+    WinStage.close(lease) != 0
+}
+
+pub fn sweep_stages(temp: str) -> bool needs { WinStage } {
+    !temp.is_empty() && !temp.contains("\0") && WinStage.sweep(wide(temp)) != 0
+}

@@ -2,7 +2,7 @@
 namespace bloorar.gui
 
 @derive(Copy)
-enum Picker { Zip, SaveZip, SourceFile, SourceFolder, Destination }
+enum Picker { Zip, SaveZip, SourceFiles, SourceFolder, Destination }
 @derive(Copy)
 enum PickerError { Native { code: u32 }, Invalid }
 
@@ -53,7 +53,7 @@ extern service WinPicker {
     fn alloc(heap: u64, flags: u32, count: u64) -> u64 = "HeapAlloc"
     fn free(heap: u64, flags: u32, address: u64) -> i32 = "HeapFree"
     fn copy_into(address: u64, @ptr units: [u16], bytes: u64) -> u64 = "memcpy"
-    fn copy_path(@ptr mut units: [u16], address: u64, capacity: i32) -> u64 = "lstrcpynW"
+    fn copy_from(@ptr mut units: [u16], address: u64, bytes: u64) -> u64 = "memcpy"
     fn open_file(mut info: OpenFileName) -> i32 = "GetOpenFileNameW"
     fn save_file(mut info: OpenFileName) -> i32 = "GetSaveFileNameW"
     fn dialog_error() -> u32 = "CommDlgExtendedError"
@@ -66,19 +66,20 @@ extern service WinPicker {
 
 const PATH_CAPACITY: u32 = 32768
 
-fn pick_path(picker: Picker, lang: bloorar.i18n.Language) -> Option<str>
+fn pick_paths(picker: Picker, lang: bloorar.i18n.Language) -> Vec<str>
     needs { WinPicker } fails { PickerError }
 {
     let title = match picker {
-        .Zip => bloorar.i18n.choose(lang, "Choose a ZIP archive", "Selecione um arquivo ZIP")
+        .Zip => bloorar.i18n.choose(lang, "Choose an archive", "Selecione um arquivo compactado")
         .SaveZip => bloorar.i18n.choose(lang, "Save the new ZIP as", "Salvar o novo ZIP como")
-        .SourceFile => bloorar.i18n.choose(lang, "Choose a source file", "Selecione um arquivo de origem")
+        .SourceFiles => bloorar.i18n.choose(lang, "Choose source files", "Selecione arquivos de origem")
         .SourceFolder => bloorar.i18n.choose(lang, "Choose a source folder", "Selecione uma pasta de origem")
         .Destination => bloorar.i18n.choose(lang, "Choose an extraction folder", "Selecione uma pasta de extração")
     }
     let label = std.utf16.utf8_to_utf16(title)
     label.push(0)
-    let filter = if picker is .Zip | .SaveZip { bloorar.i18n.choose(lang, "ZIP archives\0*.zip\0", "Arquivos ZIP\0*.zip\0") } else { "" }
+    let filter = if picker is .Zip { bloorar.i18n.choose(lang, "ZIP and RAR archives\0*.zip;*.rar;*.r0?\0", "Arquivos ZIP e RAR\0*.zip;*.rar;*.r0?\0") }
+        else if picker is .SaveZip { bloorar.i18n.choose(lang, "ZIP archives\0*.zip\0", "Arquivos ZIP\0*.zip\0") } else { "" }
     let all = bloorar.i18n.choose(lang, "All files\0*.*\0", "Todos os arquivos\0*.*\0")
     let filters = std.utf16.utf8_to_utf16("$filter$all")
     filters.push(0)
@@ -89,15 +90,15 @@ fn pick_path(picker: Picker, lang: bloorar.i18n.Language) -> Option<str>
     defer { let _ = WinPicker.free(heap, 0, base) }
     let title_ptr = WinPicker.copy_into(base + path_bytes, label, label.len() * 2)
     let filter_ptr = WinPicker.copy_into(title_ptr + label.len() * 2, filters, filters.len() * 2)
-    let path = Vec.with_capacity<u16>(PATH_CAPACITY.to_u64())
-    for _ in 0..PATH_CAPACITY.to_u64() { path.push(0) }
+    let path = Vec.filled(PATH_CAPACITY.to_u64(), 0u16)
+    let first_leaf: u64 = 0
     if picker is .SourceFolder || picker is .Destination {
         let hr = WinPicker.com_init(0, 2) // COINIT_APARTMENTTHREADED; balance S_OK and S_FALSE.
         if hr < 0 { fail .Native { code: hr.to_u32() } }
         defer { WinPicker.com_done() }
         let info = BrowseInfo { owner: WinPicker.owner(), display_name: base, title: title_ptr, flags: 0x51 }
         let item = WinPicker.browse(mut info) // BIF_RETURNONLYFSDIRS | BIF_EDITBOX | BIF_NEWDIALOGSTYLE
-        if item == 0 { return .None }
+        if item == 0 { return [] }
         defer { WinPicker.free_item(item) }
         if WinPicker.item_path(item, mut path, PATH_CAPACITY, 0) == 0 { fail .Invalid }
     } else {
@@ -106,19 +107,36 @@ fn pick_path(picker: Picker, lang: bloorar.i18n.Language) -> Option<str>
         // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY.
         // Save drops OFN_FILEMUSTEXIST; the service refuses to replace an existing ZIP.
         let save = picker is .SaveZip
+        let multiple: u32 = if picker is .SourceFiles { 0x200 } else { 0 }
         let info = OpenFileName { size: 152, owner: WinPicker.owner(), filter: filter_ptr,
-            file: base, max_file: PATH_CAPACITY, title: title_ptr, flags: if save { 0x0208080c } else { 0x0818180c } }
+            file: base, max_file: PATH_CAPACITY, title: title_ptr, flags: if save { 0x0208080c } else { 0x0818180c | multiple } }
         let accepted = if save { WinPicker.save_file(mut info) } else { WinPicker.open_file(mut info) }
         if accepted == 0 {
             let code = WinPicker.dialog_error()
-            if code == 0 { return .None }
+            if code == 0 { return [] }
             fail .Native { code }
         }
-        if WinPicker.copy_path(mut path, base, PATH_CAPACITY.to_i32()) == 0 { fail .Invalid }
+        let _ = WinPicker.copy_from(mut path, base, path_bytes)
+        first_leaf = info.file_offset.to_u64()
     }
     let end: u64 = 0
     while end < path.len() && path[end] != 0 { end += 1 }
     if end == 0 || end == path.len() { fail .Invalid }
     let text = std.utf16.utf16_to_utf8_strict(path[0..end]) catch { _ => fail .Invalid }
-    .Some(move text)
+    if !(picker is .SourceFiles) || first_leaf <= end { return [move text] }
+    // With Explorer-style multi-select the first string is the directory.
+    if first_leaf != end + 1 || first_leaf >= path.len() { fail .Invalid }
+    let paths: Vec<str> = []
+    let at = first_leaf
+    while at < path.len() && path[at] != 0 {
+        let tail = at
+        while tail < path.len() && path[tail] != 0 { tail += 1 }
+        if tail == path.len() { fail .Invalid }
+        let leaf = std.utf16.utf16_to_utf8_strict(path[at..tail]) catch { _ => fail .Invalid }
+        if leaf.contains("\\") || leaf.contains("/") || leaf.contains(":") { fail .Invalid }
+        paths.push(std.path.join_in(.Windows, text, leaf))
+        at = tail + 1
+    }
+    if at == path.len() || paths.is_empty() { fail .Invalid }
+    paths
 }

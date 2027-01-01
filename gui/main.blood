@@ -3,7 +3,7 @@ namespace bloorar.gui
 @derive(Copy, Eq)
 enum Theme { Auto, Light, Dark }
 @derive(Copy, Eq)
-enum Menu { Closed, File, View, Help }
+enum Menu { Closed, File, Edit, View, Help }
 @derive(Copy, Eq)
 enum Dialog { None, OpenPath, New, Extract, About }
 @derive(Copy, Eq)
@@ -12,22 +12,37 @@ enum Busy { Idle, Opening, Creating, Verifying, Extracting }
 enum Msg {
     Menu { which: Menu }
     Show { dialog: Dialog }
+    ShowExtract { only: bool }
+    Scope { only: bool }
     Pick { picker: Picker }
     OpenTyped, StartCreate, StartExtract, Verify, Cancel, Dismiss, OpenCreated, Quit, Poll, Refresh
+    CloseOperation, KeepWorking, ShowMain, ShowOperation
+    OperationWidth { w: f32 }
     SetTheme { theme: Theme }
     SetLanguage { lang: bloorar.i18n.Language }
     ToggleDetails
     ZipField { change: ui.FieldChange }
     SourceField { change: ui.FieldChange }
+    AddTypedSource
+    RemoveSource { at: u64 }
+    SourcePage { back: bool }
     OutputField { change: ui.FieldChange }
     DestField { change: ui.FieldChange }
     SearchField { change: ui.FieldChange }
     FocusSearch, ClearSearch
     Sort { key: SortKey }
-    Select { row: u64 }
+    Select { row: u64, how: Pick }
+    /// The button went down on a row, moved with it held, and came up.
+    Press { row: u64, x: f32, y: f32 }
+    Pull { x: f32, y: f32 }
+    Release { row: u64 }
+    PressLost
+    SelectAll, ClearSelection
     Activate { row: u64 }
-    Step { by: u64, back: bool }
-    Home, End, ParentFolder, Back, Forward
+    Step { by: u64, back: bool, how: Pick }
+    Home { how: Pick }
+    End { how: Pick }
+    ParentFolder, Back, Forward
     Enter { folder: u64 }
     Wheel { dy: f32 }
     DragStart { at: f32 }
@@ -39,14 +54,20 @@ enum Msg {
 enum Job {
     Open { path: str }
     Create { path: str, inputs: Vec<str> }
-    Verify { path: str }
-    Extract { path: str, dest: str }
+    /// The files the list on screen was read from. The job stops if they are no longer the same.
+    Verify { archive: Archive }
+    Extract { archive: Archive, scope: bloorar.services.Scope, dest: str }
 }
 
+/// A job and the password for it, which the worker wipes when the job ends.
+struct Order { job: Job, secret: std.bytes.Bytes }
+
 enum Reply {
-    Opened { path: str, tree: Tree }
+    Opened { path: str, sources: Vec<bloorar.services.Origin>, tree: Tree }
     Finished { report: bloorar.services.Report }
     Failed { issue: bloorar.engine.Problem }
+    /// The job did nothing because it needs a password, or another one.
+    Locked { job: Job, issue: bloorar.engine.Problem }
 }
 
 /// What the last job left to tell the person.
@@ -65,15 +86,25 @@ struct State {
     art: Option<Art> = .None
 
     path: str = ""
+    sources: Vec<bloorar.services.Origin> = []
     tree: Tree = Tree {}
     folder: u64 = ROOT
     history: Vec<u64> = []
     ahead: Vec<u64> = []
     rows: Vec<u64> = []
-    selected: Option<u64> = .None
+    /// One flag per tree item; `picked` counts the set ones. See `select.blood`.
+    picks: Vec<bool> = []
+    picked: u64 = 0
+    /// Row the keyboard is on, selected or not, and the fixed end of a range.
+    cursor: Option<u64> = .None
+    anchor: u64 = 0
     top: u64 = 0
     wheel: f32 = 0.0
     dragging: bool = false
+    /// Where the button went down on a row, until it comes up or the drag out starts.
+    press: Option<(f32, f32)> = .None
+    drag_out: bool = false
+    notice: Option<Notice> = .None
     sort: SortKey = .Name
     desc: bool = false
     details: bool = true
@@ -82,18 +113,31 @@ struct State {
     dialog: Dialog = .None
     zip_field: ui.TextField = ui.TextField {}
     source_field: ui.TextField = ui.TextField {}
+    create_sources: Vec<str> = []
+    source_page: u64 = 0
     output_field: ui.TextField = ui.TextField {}
     dest_field: ui.TextField = ui.TextField {}
+    /// Extract only the selection, described by the next two when the dialog opens.
+    only: bool = false
+    cover: Coverage = Coverage {}
+    preview: str = ""
     search: ui.TextField = ui.TextField {}
 
     busy: Busy = .Idle
     cancelling: bool = false
-    done: u64 = 0
-    total: u64 = 0
+    main_open: bool = true
+    focus_main: bool = false
+    focus_operation: bool = false
+    operation_open: bool = false
+    operation: Operation = Operation {}
+    operation_art: Option<ui.ImageId> = .None
+    now_ms: u64 = 0
     created: str = ""
     outcome: Option<Outcome> = .None
     picker: Option<Picker> = .None
     picker_error: Option<PickerError> = .None
+    /// A job to try again once the person gives a password.
+    locked: Option<(Job, bloorar.engine.Problem)> = .None
 }
 
 fn tr(s: State, en: str, pt: str) -> str { bloorar.i18n.choose(s.lang, en, pt) }
@@ -107,7 +151,9 @@ fn dialog_id(field: str) -> ui.Id { ui.key("root").child("modal").child("middle"
 
 fn refresh_rows(mut s: State) {
     s.rows = visible_rows(s.tree, s.folder, s.search.value, s.sort, s.desc)
-    s.selected = .None
+    clear_picks(mut s)
+    s.cursor = .None
+    s.anchor = 0
     s.top = 0
 }
 
@@ -117,14 +163,9 @@ fn scroll_top(mut s: State, top: u64) {
     s.top = std.num.min(top, max)
 }
 
-fn select_row(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
-    if s.rows.is_empty() { return }
-    let at = std.num.min(row, s.rows.len() - 1)
-    s.selected = .Some(at)
-    let page = page_rows(s)
-    if at < s.top { s.top = at }
-    if at >= s.top + page { s.top = at + 1 - page }
-    cmds.focus(row_id(at))
+fn select_row(mut s: State, row: u64, how: Pick, mut cmds: ui.Cmds<Msg>) {
+    pick_row(mut s, row, how)
+    if s.cursor is .Some(at) { cmds.focus(row_id(at)) }
 }
 
 fn go(mut s: State, folder: u64) {
@@ -144,36 +185,58 @@ fn drag_to(mut s: State, at: f32) {
     scroll_top(mut s, if centre > page / 2 { centre - page / 2 } else { 0 })
 }
 
-fn start(mut s: State, move job: Job, jobs: std.sync.Channel<Job>, progress: bloorar.services.Progress) {
+fn start(mut s: State, move job: Job, jobs: std.sync.Channel<Order>, progress: bloorar.services.Progress) {
+    send(mut s, Order { job: move job, secret: std.bytes.Bytes.new() }, jobs, progress)
+}
+
+fn send(mut s: State, move order: Order, jobs: std.sync.Channel<Order>, progress: bloorar.services.Progress) {
     if !(s.busy is .Idle) { return }
-    let kind: Busy = match job {
+    let kind: Busy = match order.job {
         .Open { .. } => .Opening
         .Create { .. } => .Creating
         .Verify { .. } => .Verifying
         .Extract { .. } => .Extracting
     }
+    let operation = describe_job(order.job, kind, s.now_ms)
+    let width = if s.operation_open { s.operation.width } else { OP_WIDTH }
     progress.reset()
-    s.cancelling = false
-    s.done = 0
-    s.total = 0
-    s.outcome = .None
-    s.picker_error = .None
-    s.menu = .Closed
-    s.dialog = .None
-    if jobs.try_send(move job).is_ok() {
+    if jobs.try_send(move order).is_ok() {
+        s.cancelling = false
+        s.outcome = .None
+        s.picker_error = .None
+        s.notice = .None
+        s.menu = .Closed
+        s.dialog = .None
+        s.operation_open = operation.is_some()
+        if move operation is .Some(info) {
+            s.operation = move info
+            s.operation.width = width
+            s.focus_operation = true
+        }
         s.busy = kind
     }
+}
+
+const SOURCES_PER_PAGE: u64 = 3
+/// How far the pointer moves with the button held before a press becomes a drag.
+const PULL: f32 = 5.0
+
+/// Adds paths from any selection mechanism. The creation service validates the job.
+fn add_sources(mut s: State, paths: [str]) {
+    for path in paths {
+        if s.create_sources.is_empty() && s.output_field.value.is_empty() {
+            let base = std.path.normalize_in(std.path.host_flavor(), path)
+            s.output_field.set("$base.zip")
+        }
+        s.create_sources.push(path.clone())
+    }
+    if !paths.is_empty() { s.source_page = (s.create_sources.len() - 1) / SOURCES_PER_PAGE }
 }
 
 fn picked(mut s: State, picker: Picker, path: str) {
     match picker {
         .Zip => s.zip_field.set(path)
-        .SourceFile | .SourceFolder => {
-            // Follow a new source unless the output was chosen by hand.
-            let untouched = s.output_field.value.is_empty() || s.output_field.value == "${s.source_field.value}.zip"
-            if untouched { s.output_field.set("$path.zip") }
-            s.source_field.set(path)
-        }
+        .SourceFiles | .SourceFolder => ()
         .SaveZip => s.output_field.set(path)
         .Destination => s.dest_field.set(path)
     }
@@ -182,31 +245,51 @@ fn picked(mut s: State, picker: Picker, path: str) {
 fn accept(mut s: State, move reply: Reply) {
     let job = s.busy
     s.busy = .Idle
+    if s.operation_open { s.operation.elapsed = s.now_ms - s.operation.started }
     match move reply {
-        .Opened { path, tree } => {
+        .Opened { path, sources, tree } => {
             s.path = move path
+            s.sources = move sources
             s.tree = move tree
+            s.picks = Vec.filled(s.tree.items.len(), false)
+            s.picked = 0
             s.folder = ROOT
             s.history.clear()
             s.ahead.clear()
             s.search.set("")
             refresh_rows(mut s)
             let name = file_name(s.path)
-            let stem = if name.lower().ends_with(".zip") { name[0..name.len() - 4].clone() } else { "$name-files" }
+            let stem = if name.lower().ends_with(".zip") || name.lower().ends_with(".rar") { name[0..name.len() - 4].clone() } else { "$name-files" }
+            // A set is named after its first part: "x.part1" gives "x".
+            if s.sources.len() > 1 && bloorar.engine.rar_volume_name(name, true) is .Some(part) && !part.stem.is_empty() { stem = part.stem.clone() }
             s.dest_field.set("${parent_path(s.path)}\\$stem")
         }
-        .Finished { report } => s.outcome = .Some(Outcome { job, report: .Some(move report) })
+        .Finished { report } => {
+            if job is .Creating {
+                s.create_sources.clear()
+                s.source_page = 0
+                s.output_field.set("")
+            }
+            s.outcome = .Some(Outcome { job, report: .Some(move report) })
+        }
         .Failed { issue } => s.outcome = .Some(Outcome { job, issue: .Some(move issue) })
+        .Locked { job: again, issue } => s.locked = .Some((move again, move issue))
     }
 }
 
-fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress) {
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Order>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress) {
     match move msg {
         .Menu { which } => s.menu = if s.menu == which { .Closed } else { which }
         .Show { dialog } => {
             s.menu = .Closed
             if s.busy is .Idle {
+                if s.dialog is .New && dialog is .None {
+                    s.create_sources.clear()
+                    s.source_page = 0
+                    s.output_field.set("")
+                }
                 s.dialog = dialog
+                s.notice = .None
                 // Typing into a kept value would append to the old path.
                 if dialog is .OpenPath {
                     s.zip_field.set("")
@@ -214,12 +297,22 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Ch
                 }
                 if dialog is .New {
                     s.source_field.set("")
-                    s.output_field.set("")
                     cmds.focus(dialog_id("source"))
                 }
-                if dialog is .Extract { cmds.focus(dialog_id("dest")) }
             }
         }
+        .ShowExtract { only } => {
+            s.menu = .Closed
+            if s.busy is .Idle && !s.path.is_empty() && (!only || s.picked > 0) {
+                s.dialog = .Extract
+                s.only = only
+                s.cover = coverage(s.tree, s.picks)
+                s.preview = std.text.join(picked_paths(s.tree, s.picks, 3), ", ")
+                if s.picked > 3 { s.preview.push("  (+${s.picked - 3})") }
+                cmds.focus(dialog_id("dest"))
+            }
+        }
+        .Scope { only } => s.only = only
         .Pick { picker } => {
             s.menu = .Closed
             if s.busy is .Idle {
@@ -235,35 +328,85 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Ch
             let path = s.created.clone()
             start(mut s, .Open { path }, jobs, progress)
         }
-        .StartCreate => {
+        .AddTypedSource => {
             let source = s.source_field.value.trim().clone()
+            if !source.is_empty() {
+                s.notice = .None
+                add_sources(mut s, [move source])
+                s.source_field.set("")
+                cmds.focus(dialog_id("source"))
+            }
+        }
+        .RemoveSource { at } => {
+            if at < s.create_sources.len() {
+                let kept: Vec<str> = []
+                for i in 0..s.create_sources.len() {
+                    if i != at { kept.push(s.create_sources[i].clone()) }
+                }
+                s.create_sources = move kept
+                s.notice = .None
+                s.source_page = std.num.min(s.source_page, s.create_sources.len().saturating_sub(1) / SOURCES_PER_PAGE)
+                cmds.focus(dialog_id("source"))
+            }
+        }
+        .SourcePage { back } => {
+            if back && s.source_page > 0 { s.source_page -= 1 }
+            if !back && (s.source_page + 1) * SOURCES_PER_PAGE < s.create_sources.len() { s.source_page += 1 }
+        }
+        .StartCreate => {
             let out = s.output_field.value.trim().clone()
-            if !source.is_empty() && out.is_empty() {
-                // A typed source gets the same suggestion a picked one does; a second Enter confirms it.
-                let base = if source.ends_with("\\") || source.ends_with("/") { source[0..source.len() - 1].clone() } else { source.clone() }
-                s.output_field.set("$base.zip")
-            } else if !source.is_empty() {
+            if !out.is_empty() && !s.create_sources.is_empty() {
                 if !out.lower().ends_with(".zip") { out.push(".zip") }
                 s.created = out.clone()
-                start(mut s, .Create { path: move out, inputs: [move source] }, jobs, progress)
+                let inputs = s.create_sources.clone()
+                start(mut s, .Create { path: move out, inputs: move inputs }, jobs, progress)
             }
         }
         .StartExtract => {
             let dest = s.dest_field.value.trim().clone()
             if !s.path.is_empty() && !dest.is_empty() {
-                let path = s.path.clone()
-                start(mut s, .Extract { path, dest: move dest }, jobs, progress)
+                let sources = s.sources.clone()
+                let scope: bloorar.services.Scope = if s.only { .Only { names: picked_paths(s.tree, s.picks, s.picked) } } else { .All }
+                start(mut s, .Extract { archive: .Snapshot { sources }, scope: move scope, dest: move dest }, jobs, progress)
             }
         }
         .Verify => {
             if !s.path.is_empty() {
-                let path = s.path.clone()
-                start(mut s, .Verify { path }, jobs, progress)
+                let sources = s.sources.clone()
+                start(mut s, .Verify { archive: .Snapshot { sources } }, jobs, progress)
             }
         }
-        .Cancel => { s.cancelling = true; progress.cancel() }
-        .Dismiss => { s.outcome = .None; s.picker_error = .None }
-        .Quit => cmds.quit()
+        .Cancel => {
+            if !(s.busy is .Idle) {
+                s.cancelling = true
+                progress.cancel()
+                if s.operation_open { s.operation.close_confirm = false; cmds.focus(operation_button("main")) }
+            }
+        }
+        .Dismiss => { s.outcome = .None; s.picker_error = .None; s.notice = .None }
+        .Quit => {
+            if s.operation_open { s.main_open = false; s.focus_operation = true }
+            else { cmds.quit() }
+        }
+        .CloseOperation => {
+            if s.busy is .Idle {
+                s.operation_open = false
+                if !s.main_open { cmds.quit() }
+                else { s.focus_main = true }
+            } else if s.operation_open && !s.cancelling {
+                s.operation.close_confirm = true
+                cmds.focus(operation_button("keep"))
+            }
+        }
+        .KeepWorking => {
+            if s.operation_open {
+                s.operation.close_confirm = false
+                cmds.focus(operation_button("cancel"))
+            }
+        }
+        .ShowMain => { s.main_open = true; s.focus_main = true }
+        .ShowOperation => { if s.operation_open { s.focus_operation = true } }
+        .OperationWidth { w } => { if s.operation_open { s.operation.width = w } }
         .SetTheme { theme } => { s.theme = theme; s.menu = .Closed }
         .SetLanguage { lang } => { s.lang = lang; s.menu = .Closed }
         .ToggleDetails => { s.details = !s.details; s.menu = .Closed }
@@ -281,29 +424,51 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Ch
         .Sort { key } => {
             s.desc = s.sort == key && !s.desc
             s.sort = key
-            refresh_rows(mut s)
+            resort(mut s)
         }
-        .Select { row } => select_row(mut s, row, mut cmds)
+        .Select { row, how } => select_row(mut s, row, how, mut cmds)
+        .Press { row, x, y } => {
+            // A row that is already selected keeps the others, so that the whole selection can be dragged.
+            if row < s.rows.len() && !s.picks[s.rows[row]] { select_row(mut s, row, .Only, mut cmds) }
+            s.press = .Some((x, y))
+        }
+        .Pull { x, y } => {
+            if s.press is .Some((from_x, from_y)) && (std.f32.abs(x - from_x) > PULL || std.f32.abs(y - from_y) > PULL) {
+                s.press = .None
+                if s.busy is .Idle {
+                    s.drag_out = true
+                    cmds.after(std.time.millis(1), .Refresh)
+                }
+            }
+        }
+        .Release { row } => {
+            if s.press.is_some() { select_row(mut s, row, .Only, mut cmds) }
+            s.press = .None
+        }
+        .PressLost => s.press = .None
+        .SelectAll => { s.menu = .Closed; pick_all(mut s) }
+        .ClearSelection => { s.menu = .Closed; clear_picks(mut s) }
         .Activate { row } => {
             if row < s.rows.len() {
                 let item = s.rows[row]
                 if s.tree.items[item].is_dir {
                     go(mut s, item)
-                    select_row(mut s, 0, mut cmds)
+                    // Entering a folder selects nothing, so nothing is extracted by surprise.
+                    select_row(mut s, 0, .Move, mut cmds)
                 } else {
-                    select_row(mut s, row, mut cmds)
+                    select_row(mut s, row, .Only, mut cmds)
                 }
             }
         }
-        .Step { by, back } => {
-            let row = match s.selected {
+        .Step { by, back, how } => {
+            let row = match s.cursor {
                 .Some(at) => if !back { at + by } else if at > by { at - by } else { 0 }
                 .None => s.top
             }
-            select_row(mut s, row, mut cmds)
+            select_row(mut s, row, how, mut cmds)
         }
-        .Home => select_row(mut s, 0, mut cmds)
-        .End => select_row(mut s, std.u64.MAX, mut cmds)
+        .Home { how } => select_row(mut s, 0, how, mut cmds)
+        .End { how } => select_row(mut s, std.u64.MAX, how, mut cmds)
         .ParentFolder => {
             if s.folder != ROOT {
                 let up = s.tree.items[s.folder].parent
@@ -348,8 +513,7 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Ch
         }
         .Refresh => ()
         .Poll => {
-            s.done = progress.done.load(.Relaxed)
-            s.total = progress.total.load(.Relaxed)
+            if s.operation_open { sample_operation(mut s.operation, progress, s.now_ms) }
             match replies.try_recv() {
                 .Ok(reply) => accept(mut s, move reply)
                 _ => {}
@@ -358,40 +522,106 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Ch
     }
 }
 
-fn work(job: Job, progress: bloorar.services.Progress) -> Reply
-    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish }
+fn work(job: Job, secret: [u8], progress: bloorar.services.Progress) -> Reply
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish, bloorar.services.WinCrypt }
     fails { bloorar.engine.Problem }
 {
     match job {
         .Open { path } => {
-            let listed = bloorar.services.list(path, bloorar.engine.Limits {})?
-            .Opened { path: path.clone(), tree: build_tree(listed.entries) }
+            let listed = bloorar.services.list(path, bloorar.engine.Limits {}, secret)?
+            .Opened { path: listed.path.clone(), tree: build_tree(listed.entries), sources: listed.sources.clone() }
         }
         .Create { path, inputs } => .Finished { report: bloorar.services.create(path, inputs, bloorar.services.Options {}, progress)? }
-        .Verify { path } => .Finished { report: bloorar.services.verify(bloorar.services.list(path, bloorar.engine.Limits {})?, progress) }
-        .Extract { path, dest } => .Finished { report: bloorar.services.extract(bloorar.services.list(path, bloorar.engine.Limits {})?, dest, .Refuse, progress)? }
+        .Verify { archive } => .Finished { report: bloorar.services.verify(operation_listing(archive, secret, progress)?, secret, progress)? }
+        .Extract { archive, scope, dest } => .Finished { report: bloorar.services.extract(operation_listing(archive, secret, progress)?, scope, dest, .Refuse, secret, progress)? }
     }
 }
 
-fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress)
-    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish }
+fn worker(jobs: std.sync.Channel<Order>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress)
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish, bloorar.services.WinCrypt }
 {
     loop {
-        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
-        let reply = work(job, progress) catch { issue => Reply.Failed { issue } }
+        let Order { job, secret } = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let result = try work(job, secret, progress)
+        secret.zeroize()
+        let reply = match move result {
+            .Ok(done) => done
+            .Err(issue) => if issue is .PasswordNeeded { .. } | .WrongPassword { .. } | .PasswordOrDamage { .. } | .BadPassword { Reply.Locked { job: move job, issue: move issue } }
+                else { Reply.Failed { issue: move issue } }
+        }
         if !replies.try_send(move reply).is_ok() { return }
     }
 }
 
+struct WorkerPipe {
+    jobs: std.sync.Channel<Order>
+    replies: std.sync.Channel<Reply>
+    progress: bloorar.services.Progress
+}
+
+fn close_pipe(move pipe: WorkerPipe) {
+    let WorkerPipe { jobs, replies, progress } = move pipe
+    std.sync.Channel.close_drain(move jobs, { move order => order.secret.zeroize() })
+    std.sync.Channel.close_drain(move replies, { move _ => () })
+    progress.close()
+}
+
 fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     let spec = ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 700.0 }, min: .Some(ui.Size { w: 720.0, h: 480.0 }) },
+        kind: .Standard { initial_size: ui.Size { w: 1080.0, h: 700.0 }, min: .Some(ui.Size { w: 720.0, h: 516.0 }) },
         theme: if is_light(s) { .Light } else { .Dark },
     }
     let title = if s.path.is_empty() { "BlooRAR" } else { "${file_name(s.path)} - BlooRAR" }
-    sh.window_with(0u8, title, spec)
-    sh.on_change({ info => Msg.Resized { w: info.w, h: info.h } })
-    if !(s.busy is .Idle) { sh.every("poll", std.time.millis(80), .Poll) }
+    if s.main_open {
+        sh.window_with(0u8, title, spec)
+        sh.on_change({ info => Msg.Resized { w: info.w, h: info.h } })
+        sh.on_close(.Quit)
+    }
+    if s.operation_open {
+        let size = ui.Size { w: OP_WIDTH, h: OP_HEIGHT }
+        sh.window_with(1u8, tr(s, "BlooRAR — Operation", "BlooRAR — Operação"), ui.app.WindowSpec {
+            kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 495.0, h: OP_HEIGHT }) }, theme: spec.theme,
+        })
+        sh.on_change({ info => Msg.OperationWidth { w: info.w } })
+        sh.on_close(.CloseOperation)
+    }
+    if !(s.busy is .Idle) { sh.every("poll", std.time.millis(125), .Poll) }
+}
+
+/// Asks for the password of a job that stopped for want of one, and sends it again.
+fn unlock(mut s: State, owner: u64, move job: Job, move issue: bloorar.engine.Problem, jobs: std.sync.Channel<Order>, progress: bloorar.services.Progress)
+    needs { WinPassword, WinCaption }
+{
+    let kind: Busy = match job {
+        .Open { .. } => .Opening
+        .Create { .. } => .Creating
+        .Verify { .. } => .Verifying
+        .Extract { .. } => .Extracting
+    }
+    let typed = password_for(owner, s.lang, job, issue) catch {
+        failure => { s.picker_error = .Some(failure); s.outcome = .Some(Outcome { job: kind, issue: .Some(move issue) }); return }
+    }
+    s.now_ms = WinCaption.ticks()
+    if move typed is .Some(secret) { send(mut s, Order { job: move job, secret: move secret }, jobs, progress) }
+    else { s.outcome = .Some(Outcome { job: kind, issue: .Some(.Cancelled) }) }
+}
+
+/// Asks for the password of the archive of `job`, saying what was wrong with the last one.
+fn password_for(owner: u64, lang: bloorar.i18n.Language, job: Job, issue: bloorar.engine.Problem, drag: bool = false) -> Option<std.bytes.Bytes>
+    needs { WinPassword } fails { PickerError }
+{
+    let path = match job {
+        .Open { path } => path.clone()
+        .Create { path, .. } => path.clone()
+        .Verify { archive } => archive_path(archive)
+        .Extract { archive, .. } => archive_path(archive)
+    }
+    let name = file_name(path)
+    let label = if issue is .BadPassword { bloorar.i18n.problem(lang, issue) }
+        else if issue is .WrongPassword { .. } { "${bloorar.i18n.choose(lang, "Wrong password. Try again for", "Senha incorreta. Tente de novo para")} $name:" }
+        else if issue is .PasswordOrDamage { .. } { bloorar.i18n.problem(lang, .PasswordOrDamage { name: name.clone() }) }
+        else { "${bloorar.i18n.choose(lang, "Password for", "Senha de")} $name:" }
+    ask_password(owner, bloorar.i18n.choose(lang, "Password", "Senha"), label, lang, drag)?
 }
 
 /// Primary language id 0x16 is Portuguese.
@@ -400,13 +630,41 @@ extern service WinLocale {
     fn ui_language() -> u16 = "GetUserDefaultUILanguage"
 }
 
+/// Tints the native title bar. Windows still draws it and exposes its buttons to assistive tools.
+@target(os: "windows")
+extern service WinCaption {
+    fn hwnd(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    fn set(hwnd: u64, attribute: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn iconic(hwnd: u64) -> i32 = "IsIconic"
+    fn show(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn activate(hwnd: u64) -> i32 = "SetForegroundWindow"
+}
+
+fn foreground(hwnd: u64) needs { WinCaption } {
+    if hwnd == 0 { return }
+    if WinCaption.iconic(hwnd) != 0 { let _ = WinCaption.show(hwnd, 9) }
+    let _ = WinCaption.activate(hwnd)
+}
+
 /// The pinned UI host exports this narrow Windows appearance query.
 @target(os: "windows")
 extern service WinAppearance {
     fn prefs(mut flags: u32, count: u32) -> u32 = "blood_win_system_appearance"
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock } {
+/// DWMWA_CAPTION_COLOR (Windows 11; older versions refuse and keep their own bar). High contrast
+/// gets the system default back.
+fn tint_caption(hwnd: u64, light: bool) needs { WinCaption, WinAppearance } {
+    let flags: u32 = 0
+    let high_contrast = WinAppearance.prefs(mut flags, 1) == 1 && flags & 8 != 0
+    let rgb = if light { WINDOW_LIGHT } else { WINDOW_DARK }
+    // COLORREF is 0x00BBGGRR; 0xFFFFFFFF is DWMWA_COLOR_DEFAULT.
+    let color: u32 = if high_contrast { 0xffffffff } else { ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16) }
+    let _ = WinCaption.set(hwnd, 35, mut color, 4)
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let system_light = if std.os.target() is .Windows {
         provide { WinAppearance } {
             let flags: u32 = 0
@@ -416,45 +674,116 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock } {
     let lang: bloorar.i18n.Language = if std.os.target() is .Windows {
         provide { WinLocale } { if WinLocale.ui_language() & 0x3ff == 0x16 { .Portuguese } else { .English } }
     } else { .English }
-    provide { bloorar.services.WinExtract, bloorar.services.WinPublish, WinPicker, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
-        scope {
-            let jobs = std.sync.Channel.new<Job>(1)
-            let replies = std.sync.Channel.new<Reply>(1)
-            let progress = bloorar.services.Progress.new()
-            let state = State { system_light: system_light, lang }
-            let task = fork { worker(jobs, replies, progress) }
-            let runner = ui.app.Runner.open<u8, Msg>()
-            while runner.next(mut state, shell, { _, s, mut v => draw(s, mut v) },
-                { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, replies, progress) }) {
-                if state.art is .None {
-                    let _ = runner.with_window(0u8, { mut w => state.art = .Some(upload_art(mut w)) })
-                    runner.invalidate_all()
-                    runner.wake_now()
-                }
-                if state.picker is .Some(picker) {
-                    state.picker = .None
-                    state.picker_error = .None
-                    let chosen = pick_path(picker, state.lang) catch { p => { state.picker_error = .Some(p); .None } }
-                    if chosen is .Some(path) {
-                        picked(mut state, picker, path)
-                        // The toolbar picker opens at once; a dialog only receives the path.
-                        if picker is .Zip && state.dialog is .None && state.busy is .Idle && jobs.try_send(.Open { path: path.clone() }).is_ok() {
-                            state.busy = .Opening
-                            state.outcome = .None
-                        }
-                    }
-                    runner.invalidate_all()
-                    runner.wake_now()
-                }
+    provide { bloorar.services.WinExtract, bloorar.services.WinPublish, bloorar.services.WinCrypt, bloorar.services.WinStage, WinPicker, WinPassword, WinDrag, WinCaption, WinAppearance, ui.WindowHost, std.sys.Threads.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let pipe = std.sync.Shared.new(WorkerPipe {
+            jobs: std.sync.Channel.new<Order>(1), replies: std.sync.Channel.new<Reply>(1),
+            progress: bloorar.services.Progress.new(true),
+        })
+        defer { std.sync.Shared.release_with(move pipe, close_pipe) }
+        // The window waits in native code. Keep it outside the archive pool so it cannot
+        // hold the only runnable token while the worker is waiting to run.
+        let shared = std.sync.Shared.share<WorkerPipe>(pipe)
+        let started = std.sys.Thread.spawn(move shared, std.sys.Thread.Options { name: .Some("BlooRAR archive worker") },
+            { move shared =>
+                shared.with({ p => worker(p.jobs, p.replies, p.progress) })
+                std.sync.Shared.release_with(move shared, close_pipe)
+            })
+        let task = match move started {
+            .Ok(thread) => move thread
+            .Err(error) => { std.sync.Shared.release_with(move error.arg, close_pipe); return 1 }
+        }
+        let result = pipe.with({ p => run_window(p, pipe, system_light, lang) })
+        pipe.with({ p => { p.progress.cancel(); p.jobs.close(); p.replies.close() } })
+        task.join()
+        result
+    }
+}
+
+fn run_window(channels: WorkerPipe, pipe: std.sync.Shared<WorkerPipe>, system_light: bool, lang: bloorar.i18n.Language) -> u8
+    needs { std.sys.Env, std.sys.Fs, bloorar.services.WinExtract, bloorar.services.WinStage, WinPicker, WinPassword, WinDrag, WinCaption, WinAppearance, ui.WindowHost, std.sys.Threads }
+{
+    let state = State { system_light: system_light, lang }
+    state.now_ms = WinCaption.ticks()
+    let args = std.os.args()
+    let request: Option<Job> = if !args.is_empty() && args[0] == "--operation" {
+        let .Some(job) = operation_request(args[1..], mut state) else { return 2 }
+        .Some(move job)
+    } else { .None }
+    let jobs: view std.sync.Channel<Order> = channels.jobs
+    let replies: view std.sync.Channel<Reply> = channels.replies
+    let progress: view bloorar.services.Progress = channels.progress
+    if move request is .Some(job) {
+        start(mut state, move job, jobs, progress)
+        state.main_open = false
+    }
+    let temp = std.os.env("TEMP") ?? ""
+    if bloorar.services.sweep_stages(temp) { state.notice = .Some(.CleanupPending) }
+    let runner = ui.app.Runner.open<u8, Msg>()
+    let hwnd: u64 = 0
+    let operation_hwnd: u64 = 0
+    while runner.next(mut state, shell, { id, s, mut v =>
+        if id == 0 { draw(s, mut v) } else { operation_view(s, mut v) }
+    },
+        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, replies, progress) }) {
+        state.now_ms = WinCaption.ticks()
+        if !state.main_open { state.art = .None; hwnd = 0 }
+        if state.main_open && state.art.is_none() {
+            if runner.with_window(0u8, { mut w =>
+                hwnd = WinCaption.hwnd(w.host_handle())
+                state.art = .Some(upload_art(mut w))
+            }) { let _ = WinDrag.drop_open(hwnd); runner.invalidate_all(); runner.wake_now() }
+        }
+        if !state.operation_open { state.operation_art = .None; operation_hwnd = 0 }
+        if state.operation_open && state.operation_art.is_none() {
+            if runner.with_window(1u8, { mut w =>
+                operation_hwnd = WinCaption.hwnd(w.host_handle())
+                state.operation_art = .Some(w.upload_image(MARK_RGBA.to_vec(), MARK_SIDE, MARK_SIDE))
+            }) { runner.invalidate_all(); runner.wake_now() }
+        }
+        if state.focus_main && hwnd != 0 { foreground(hwnd); state.focus_main = false }
+        if state.focus_operation && operation_hwnd != 0 {
+            foreground(operation_hwnd)
+            state.focus_operation = false
+        }
+        // Every turn: the host resets the caption color when Windows settings change.
+        if hwnd != 0 { tint_caption(hwnd, is_light(state)) }
+        if operation_hwnd != 0 { tint_caption(operation_hwnd, is_light(state)) }
+        WinDrag.drop_accept(if state.busy is .Idle && state.menu is .Closed && (state.dialog is .None || state.dialog is .New) { 1 } else { 0 })
+        let dropped = WinDrag.drop_next()
+        if dropped != 0 {
+            receive(mut state, dropped, jobs, progress)
+            if dropped == 1 { state.focus_main = true }
+            runner.invalidate_all()
+            runner.wake_now()
+        }
+        if state.drag_out {
+            state.drag_out = false
+            drag_out(mut state, hwnd, temp, pipe)
+            state.now_ms = WinCaption.ticks()
+            runner.invalidate_all()
+            runner.wake_now()
+        }
+        if state.picker is .Some(picker) {
+            state.picker = .None
+            state.picker_error = .None
+            let chosen = pick_paths(picker, state.lang) catch { p => { state.picker_error = .Some(p); [] } }
+            if picker is .SourceFiles || picker is .SourceFolder { add_sources(mut state, chosen) }
+            else if !chosen.is_empty() {
+                let path = chosen[0]
+                picked(mut state, picker, path)
+                // The toolbar picker opens at once; a dialog only receives the path.
+                if picker is .Zip && state.dialog is .None { start(mut state, .Open { path: path.clone() }, jobs, progress) }
             }
-            runner.close()
-            progress.cancel()
-            jobs.close()
-            replies.close()
-            task.join_ok()
-            let _ = std.sync.Channel.into_vec(move jobs)
-            let _ = std.sync.Channel.into_vec(move replies)
-            0
+            runner.invalidate_all()
+            runner.wake_now()
+        }
+        if std.mem.replace(mut state.locked, .None) is .Some((job, issue)) {
+            unlock(mut state, if operation_hwnd != 0 { operation_hwnd } else { hwnd }, move job, move issue, jobs, progress)
+            state.now_ms = WinCaption.ticks()
+            runner.invalidate_all()
+            runner.wake_now()
         }
     }
+    runner.close()
+    0
 }

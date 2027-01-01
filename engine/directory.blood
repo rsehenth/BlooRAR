@@ -10,6 +10,10 @@ pub enum Error {
     /// Two entries claim the same archive bytes: the shape of a non-recursive ZIP bomb.
     Overlap { name: str }
     Bomb { name: str }
+    /// The file names are encrypted, so nothing can be listed.
+    HiddenNames
+    /// This file is not the part its name and the parts before it announce.
+    Sequence
 }
 
 /// Limits on what an archive may claim before any payload is decoded.

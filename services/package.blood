@@ -6,10 +6,13 @@ Package {
     caps: [.Fs, .Scheduler]
     deps: [Dep { name: "bloorar.engine", caps: [] }]
     ffi: Ffi {
-        symbols: ["GetFullPathNameW", "GetVolumeNameForVolumeMountPointW", "GetDriveTypeW", "GetVolumeInformationByHandleW", "CreateFileW", "GetFileInformationByHandleEx",
+        symbols: ["GetFullPathNameW", "GetFinalPathNameByHandleW", "GetVolumeNameForVolumeMountPointW", "GetDriveTypeW", "GetVolumeInformationByHandleW", "CreateFileW", "GetFileInformationByHandleEx",
             "GetProcessHeap", "HeapAlloc", "HeapFree", "memcpy", "NtCreateFile", "NtSetInformationFile", "WriteFile",
-            "SetFileTime", "GetLastError", "CloseHandle", "GetCurrentProcessId", "GetTickCount64", "MoveFileExW"]
-        windows: Link { libs: ["ntdll", "kernel32"] }
+            "SetFileTime", "GetLastError", "CloseHandle", "GetCurrentProcessId", "GetTickCount64", "MoveFileExW", "bloorar_stage_*",
+            "BCryptDeriveKeyPBKDF2", "BCryptHash", "BCryptGenerateSymmetricKey", "BCryptDecrypt", "BCryptDestroyKey",
+            "BCryptCreateHash", "BCryptHashData", "BCryptDuplicateHash", "BCryptFinishHash", "BCryptDestroyHash"]
+        windows: Link { c_sources: ["win_stage.c"], c_flags: ["-std=c23", "-DUNICODE", "-D_UNICODE"],
+            libs: ["ntdll", "kernel32", "bcrypt", "advapi32", "ole32"] }
     }
     test_caps: [.Env, .Clock]
 }

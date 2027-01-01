@@ -1,0 +1,47 @@
+namespace bloorar.services
+
+test "sweeping spares a live lease, unrelated directories and legacy staging" {
+    provide { std.sys.Host, WinStage } {
+        let t = std.r#test.TempDir.with_prefix("stage")?
+        defer { t.close_quiet() }
+        let temp = t.path().clone()
+        let live = Stage.open(temp)?
+        let live_path = live.path.clone()
+        let unknown = "$temp/BlooRAR-drag-v2/00000000000000000000000000000000"
+        let legacy = "$temp/BlooRAR-drag/1-1"
+        let setup = try {
+            std.sys.Fs.make_dir_all("$live_path/sub")?
+            std.sys.Fs.write("$live_path/sub/kept.txt", b"x")?
+            std.sys.Fs.make_dir_all(unknown)?
+            std.sys.Fs.make_dir_all(legacy)?
+            std.sys.Fs.write("$temp/BlooRAR-drag/.1-1.lock", b"")?
+        }
+        let pending = sweep_stages(temp)
+        let spared = std.sys.Fs.exists("$live_path/sub/kept.txt") ?? false
+        let closed = live.close()
+        assert setup.is_ok() && spared && closed && !pending
+        assert !std.sys.Fs.exists(live_path)?
+        assert std.sys.Fs.exists(unknown)?
+        assert std.sys.Fs.exists(legacy)?
+    }
+}
+
+test "admission applies the creation rules to each path offered" {
+    provide { std.sys.Host, WinExtract } {
+        let t = std.r#test.TempDir.with_prefix("admit")?
+        defer { t.close_quiet() }
+        let root = t.path().clone()
+        std.sys.Fs.make_dir_all("$root/docs/in")?
+        std.sys.Fs.make_dir_all("$root/other")?
+        for name in ["a.txt", "docs/in/b.txt", "other/A.TXT"] { std.sys.Fs.write("$root/$name", b"x")? }
+        let result = admit(["$root/a.txt"], ["$root/docs", "$root/A.txt", "$root/docs/in", "$root/other/A.TXT", "$root/none"])
+        assert result.added == ["$root/docs"]
+        assert result.refused[0].1 is .DuplicateSource { .. }
+        assert result.refused[1].1 is .OverlappingSource { .. }
+        assert result.refused[2].1 is .SourceNameConflict { .. }
+        assert result.refused[3].1 is .Io { kind: .NotFound, .. }
+        // The other direction: a folder offered around something already chosen.
+        assert admit(["$root/docs/in"], ["$root/docs"]).refused[0].1 is .OverlappingSource { .. }
+    }
+}
+

@@ -28,15 +28,20 @@ struct Tree {
 
 fn build_tree(entries: [bloorar.engine.Entry]) -> Tree {
     // Every member of "a/" sorts into one run, so a stack of open folders is enough.
-    let order = Vec.with_capacity<u64>(entries.len())
-    for i in 0..entries.len() { order.push(i) }
-    order.sort_by({ a, b => std.Ord.cmp(entries[a].name, entries[b].name) })
+    // Paths are the ones extraction uses, so a folder here holds exactly what selecting it extracts.
+    let order = Vec.with_capacity<(str, u64)>(entries.len())
+    for i in 0..entries.len() {
+        let path = bloorar.engine.plain_path(entries[i].name)
+        if entries[i].is_dir { path.push("/") }
+        order.push((path, i))
+    }
+    order.sort()
     let tree = Tree {}
     let open: Vec<u64> = []
-    for ix in order {
-        let e = entries[ix]
+    for k in 0..order.len() {
+        let e = entries[order[k].1]
         let parts: Vec<str> = []
-        for part in e.name.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
+        for part in order[k].0.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
         if parts.is_empty() { continue }
         let deep = std.num.min(if e.is_dir { parts.len() } else { parts.len() - 1 }, MAX_DEPTH)
         let same: u64 = 0

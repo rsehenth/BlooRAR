@@ -1,0 +1,107 @@
+/// Operation requests, bounded progress samples and standalone startup for the desktop host.
+namespace bloorar.gui
+
+enum Archive {
+    Path { path: str }
+    Snapshot { sources: Vec<bloorar.services.Origin> }
+}
+
+fn archive_path(archive: Archive) -> str {
+    match archive {
+        .Path { path } => path.clone()
+        .Snapshot { sources } => sources[0].path.clone()
+    }
+}
+
+fn operation_listing(archive: Archive, secret: [u8], progress: bloorar.services.Progress) -> bloorar.services.Listing
+    needs { std.sys.Fs, std.sys.Clock, bloorar.services.WinCrypt } fails { bloorar.engine.Problem }
+{
+    if progress.stop.load(.Relaxed) { fail .Cancelled }
+    let listing = match archive {
+        .Path { path } => bloorar.services.list(path, bloorar.engine.Limits {}, secret)?
+        .Snapshot { sources } => bloorar.services.list_again(sources, bloorar.engine.Limits {}, secret)?
+    }
+    if progress.stop.load(.Relaxed) { fail .Cancelled }
+    listing
+}
+
+const OP_WIDTH: f32 = 520.0
+const OP_HEIGHT: f32 = 418.0
+
+struct Operation {
+    kind: Busy = .Idle
+    path: str = ""
+    dest: str = ""
+    selection: bool = false
+    started: u64 = 0
+    elapsed: u64 = 0
+    width: f32 = OP_WIDTH
+    close_confirm: bool = false
+    planned: bool = false
+    bytes: u64 = 0
+    total: u64 = 0
+    items: u64 = 0
+    items_total: u64 = 0
+    item: str = ""
+    rate: u64 = 0
+    sample_at: u64 = 0
+    sample_bytes: u64 = 0
+}
+
+fn describe_job(job: Job, kind: Busy, now: u64) -> Option<Operation> {
+    let (path, dest, selection) = match job {
+        .Open { .. } => return .None
+        .Create { path, .. } => (path.clone(), parent_path(path), false)
+        .Verify { archive } => (archive_path(archive), "", false)
+        .Extract { archive, scope, dest } => (archive_path(archive), dest.clone(), scope is .Only { .. })
+    }
+    .Some(Operation { kind, path, dest, selection, started: now })
+}
+
+fn sample_operation(mut op: Operation, progress: bloorar.services.Progress, now: u64) {
+    op.elapsed = now - op.started
+    op.planned = progress.planned.load(.Acquire)
+    op.total = progress.total.load(.Relaxed)
+    op.bytes = progress.done.load(.Relaxed)
+    op.items_total = progress.items_total.load(.Relaxed)
+    op.items = progress.items_done.load(.Relaxed)
+    if progress.item is .Some(channel) && channel.try_recv() is .Ok(name) { op.item = move name }
+    if op.sample_bytes == 0 {
+        if op.bytes > 0 { op.sample_at = now; op.sample_bytes = op.bytes }
+    } else if now - op.sample_at >= 1000 {
+        let ms = now - op.sample_at
+        op.rate = ((op.bytes - op.sample_bytes).to_f64() * 1000.0 / ms.to_f64()).to_u64()
+        op.sample_at = now
+        op.sample_bytes = op.bytes
+    }
+}
+
+/// Startup adapter for an operation-only process. The options carry no password data.
+fn operation_request(args: [str], mut state: State) -> Option<Job> {
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--light" => state.theme = .Light
+            "--dark" => state.theme = .Dark
+            "--en-us" => state.lang = .English
+            "--pt-br" => state.lang = .Portuguese
+            _ => break
+        }
+        i += 1
+    }
+    if args.len() - i < 2 || args[i + 1].is_empty() { return .None }
+    let path = args[i + 1].clone()
+    let tail = args[i + 2..]
+    if tail.any({ x => x.is_empty() }) { return .None }
+    match args[i] {
+        "create" if !tail.is_empty() =>
+            .Some(Job.Create { path, inputs: tail.to_vec() })
+        "verify" if tail.is_empty() =>
+            .Some(Job.Verify { archive: .Path { path } })
+        "extract" if !tail.is_empty() => {
+            let scope: bloorar.services.Scope = if tail.len() == 1 { .All } else { .Only { names: tail[1..].to_vec() } }
+            .Some(Job.Extract { archive: .Path { path }, scope, dest: tail[0].clone() })
+        }
+        _ => .None
+    }
+}

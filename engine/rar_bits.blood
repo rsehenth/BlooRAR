@@ -1,0 +1,166 @@
+/// Bit input and Huffman codes shared by the RAR 3/4 and RAR 5 decoders.
+/// Ported from rardecode, Copyright (c) 2015 Nicholas Waples, BSD-2-Clause. See docs/THIRD-PARTY-RAR.md.
+namespace bloorar.engine
+
+/// Why RAR data could not be decoded.
+@derive(Copy, Eq, Show)
+pub enum RarFault {
+    Damaged
+    /// A RAR 3/4 filter program other than the six every RAR version ships.
+    Filter
+}
+
+/// Most significant bit first. Reads past the end give zeros and leave `at` past `end()`, so the
+/// decoders check once per symbol instead of once per read.
+struct RarBits {
+    buf: Vec<u8> = []
+    at: u64 = 0
+}
+
+fn RarBits.end(b: RarBits) -> u64 { b.buf.len() * 8 }
+
+/// The next 57 or more bits, at the top of the word.
+@inline
+fn RarBits.peek(b: RarBits) -> u64 {
+    let p = b.at >> 3
+    if p + 8 <= b.buf.len() { std.bytes.load_u64_be(b.buf, p) << (b.at & 7) } else { b.peek_tail() }
+}
+
+@cold
+priv fn RarBits.peek_tail(b: RarBits) -> u64 {
+    let v: u64 = 0
+    let p = b.at >> 3
+    for i in 0..8u64 { v = (v << 8) | (if p + i < b.buf.len() { b.buf[p + i].to_u64() } else { 0 }) }
+    v << (b.at & 7)
+}
+
+/// Reads `n` bits, at most 32.
+@inline
+fn RarBits.take(mut b: RarBits, n: u64) -> u64 {
+    let v = (b.peek() >> 1) >> (63 - n)
+    b.at += n
+    v
+}
+
+fn RarBits.align(mut b: RarBits) { b.at = (b.at + 7) & ~7u64 }
+
+/// The variable-length number used inside RAR 3/4 filter programs.
+fn RarBits.number(mut b: RarBits) -> u32 {
+    match b.take(2) {
+        0 => b.take(4).to_u32()
+        1 => {
+            let high = b.take(4)
+            if high == 0 { 0xffff_ff00u32 | b.take(8).to_u32() } else { ((high << 4) | b.take(4)).to_u32() }
+        }
+        2 => b.take(16).to_u32()
+        _ => b.take(32).to_u32()
+    }
+}
+
+/// Drops the bytes already read and appends `more`. Answers how many bits every position moved back.
+fn RarBits.feed(mut b: RarBits, more: [u8]) -> u64 {
+    let used = std.num.min<u64>(b.at >> 3, b.buf.len())
+    let rest = b.buf.len() - used
+    if used > 0 && rest > 0 { b.buf.copy_within(0, used, rest) }
+    b.buf.truncate(rest)
+    let start = b.buf.len()
+    b.buf.resize_u8(start + more.len(), 0)
+    b.buf.copy_from_slice(start, more, 0, more.len())
+    b.at -= used * 8
+    used * 8
+}
+
+const QUICK: u64 = 10
+
+/// A canonical Huffman code of at most 15 bits.
+struct RarCode {
+    limit: [u32; 16] = [0u32; 16]
+    first: [u32; 16] = [0u32; 16]
+    symbols: Vec<u16> = []
+    /// Indexed by the next 10 bits: symbol << 4 | length, or 0 for a longer or missing code.
+    quick: Vec<u16> = []
+}
+
+fn RarCode.build(mut c: RarCode, lengths: [u8]) fails { RarFault } {
+    let count = [0u32; 16]
+    for n in lengths { count[n.to_u64() & 15] += 1 }
+    count[0] = 0
+    c.limit[0] = 0
+    c.first[0] = 0
+    for i in 1..16u64 {
+        c.limit[i] = c.limit[i - 1] + (count[i] << (15 - i).to_u32())
+        c.first[i] = c.first[i - 1] + count[i - 1]
+    }
+    if c.limit[15] > 32768 { fail .Damaged }
+    let next = c.first
+    c.symbols.clear()
+    for _ in 0..lengths.len() { c.symbols.push(0) }
+    for s in 0..lengths.len() {
+        let n = lengths[s].to_u64() & 15
+        if n == 0 { continue }
+        c.symbols[next[n].to_u64()] = s.to_u16()
+        next[n] += 1
+    }
+    c.quick.clear()
+    let bits: u64 = 1
+    for i in 0..(1u64 << QUICK) {
+        let v = (i << (15 - QUICK)).to_u32()
+        while bits <= QUICK && v >= c.limit[bits] { bits += 1 }
+        if bits > QUICK { c.quick.push(0) }
+        else {
+            let s = c.symbols[(c.first[bits] + ((v - c.limit[bits - 1]) >> (15 - bits).to_u32())).to_u64()]
+            c.quick.push((s << 4) | bits.to_u16())
+        }
+    }
+}
+
+@inline
+fn RarCode.next(c: RarCode, mut b: RarBits) -> u64 fails { RarFault } {
+    let v = b.peek() >> 49
+    if c.quick.is_empty() { fail .Damaged }
+    let e = c.quick[v >> (15 - QUICK)].to_u64()
+    if e != 0 { b.at += e & 15; return e >> 4 }
+    c.next_long(v.to_u32(), mut b)?
+}
+
+priv fn RarCode.next_long(c: RarCode, v: u32, mut b: RarBits) -> u64 fails { RarFault } {
+    for bits in (QUICK + 1)..16u64 {
+        if v < c.limit[bits] {
+            b.at += bits
+            return c.symbols[(c.first[bits] + ((v - c.limit[bits - 1]) >> (15 - bits).to_u32())).to_u64()].to_u64()
+        }
+    }
+    fail .Damaged
+}
+
+/// Reads the code lengths of a block, which are themselves Huffman coded. RAR 3/4 may store them as
+/// differences from the previous block.
+fn read_lengths(mut b: RarBits, mut lengths: Vec<u8>, relative: bool) fails { RarFault } {
+    let small = [0u8; 20]
+    let i: u64 = 0
+    while i < 20 {
+        let n = b.take(4)
+        if n == 15 {
+            let zeros = b.take(4)
+            if zeros > 0 { i += zeros + 2; continue }
+        }
+        small[i] = n.to_u8()
+        i += 1
+    }
+    let code = RarCode {}
+    code.build(small)?
+    i = 0
+    while i < lengths.len() {
+        let s = code.next(mut b)?
+        if s < 16 {
+            lengths[i] = if relative { (lengths[i] + s.to_u8()) & 15 } else { s.to_u8() }
+            i += 1
+            continue
+        }
+        let run = if s & 1 == 0 { b.take(3) + 3 } else { b.take(7) + 11 }
+        if s < 18 && i == 0 { fail .Damaged }
+        let value: u8 = if s < 18 { lengths[i - 1] } else { 0 }
+        while run > 0 && i < lengths.len() { lengths[i] = value; i += 1; run -= 1 }
+    }
+    if b.at > b.end() { fail .Damaged }
+}

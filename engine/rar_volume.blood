@@ -1,0 +1,60 @@
+/// Names of the files in a RAR set. Pure: the caller decides which of them to open.
+/// The naming rules were checked against rardecode, Copyright (c) 2015 Nicholas Waples, BSD-2-Clause.
+/// See docs/THIRD-PARTY-RAR.md.
+namespace bloorar.engine
+
+/// A path split around its part number: "x.part03.rar", or "x.rar", "x.r00" … "x.z99".
+@derive(Eq, Show)
+pub struct RarVolumeName {
+    pub stem: str
+    /// Position in the set, from 0.
+    pub index: u64
+    /// Digits in a ".partN" name; 0 for the older names.
+    pub width: u64
+    /// ".part" as this name writes it.
+    mark: str = ""
+    tail: str
+}
+
+/// `numbered` comes from the archive header: ".partN.rar" names instead of ".rar", ".r00".
+pub fn rar_volume_name(path: str, numbered: bool) -> Option<RarVolumeName> {
+    if path.len() < 5 { return .None }
+    let dot = path.len() - 4
+    if path.byte(dot) != '.' || !path.is_char_boundary(dot + 1) { return .None }
+    let end = std.text.ascii_lower_str(path[dot..].clone())
+    if !numbered {
+        let tail = path[dot + 1..dot + 2].clone()
+        if end == ".rar" { return .Some(RarVolumeName { stem: path[0..dot].clone(), index: 0, width: 0, tail }) }
+        let (letter, tens, ones) = (end.byte(1), end.byte(2), end.byte(3))
+        if letter < 'r' || letter > 'z' || !is_digit(tens) || !is_digit(ones) { return .None }
+        let index = (letter - 'r').to_u64() * 100 + (tens - '0').to_u64() * 10 + (ones - '0').to_u64() + 1
+        // Every name after the first is built from "r", in the case this one uses.
+        return .Some(RarVolumeName { stem: path[0..dot].clone(), index, width: 0, tail: if path.byte(dot + 1) < 'a' { "R" } else { "r" } })
+    }
+    if end != ".rar" { return .None }
+    let from = dot
+    while from > 0 && is_digit(path.byte(from - 1)) { from -= 1 }
+    let width = dot - from
+    if width == 0 || width > 9 || from < 6 || !path.is_char_boundary(from - 5) { return .None }
+    if std.text.ascii_lower_str(path[from - 5..from].clone()) != ".part" { return .None }
+    let number = std.num.parse_u64(path[from..dot]) catch { std.Malformed { .. } | std.Overflow => return .None }
+    if number == 0 { return .None }
+    .Some(RarVolumeName { stem: path[0..from - 5].clone(), mark: path[from - 5..from].clone(), index: number - 1, width, tail: path[dot..].clone() })
+}
+
+/// The path of another file in the same set, or nothing past "z99".
+pub fn RarVolumeName.path(v: RarVolumeName, index: u64) -> Option<str> {
+    if v.width > 0 {
+        let number = "${index + 1}"
+        while number.len() < v.width { number = "0$number" }
+        return .Some("${v.stem}${v.mark}$number${v.tail}")
+    }
+    if index == 0 { return .Some(if v.tail == "R" { "${v.stem}.RAR" } else { "${v.stem}.rar" }) }
+    if index > 900 { return .None }
+    let at = index - 1
+    let letters = if v.tail == "R" { "RSTUVWXYZ" } else { "rstuvwxyz" }
+    let letter = letters[at / 100..at / 100 + 1]
+    .Some("${v.stem}.$letter${at / 10 % 10}${at % 10}")
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }

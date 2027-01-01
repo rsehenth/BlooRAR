@@ -31,6 +31,18 @@ pub fn safe_path(name: str) -> str fails { UnsafeName } {
     out
 }
 
+/// The path a name stands for, without judging whether it is safe. Browsing and selecting compare
+/// these; for a name `safe_path` accepts, both return the same text.
+pub fn plain_path(name: str) -> str {
+    let out = ""
+    for part in name.replace("\\", "/").split("/") {
+        if part.is_empty() || part == "." { continue }
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    out
+}
+
 priv fn is_device(part: str) -> bool {
     let dot = part.find(".") ?? part.len()
     let stem = std.text.ascii_lower_str(part[0..dot].trim())

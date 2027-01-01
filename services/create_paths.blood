@@ -1,0 +1,67 @@
+/// Keeps checked Windows path components open while the ZIP job uses their names.
+namespace bloorar.services
+
+fn zip_absolute(path: str) -> str needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem } {
+    if std.os.target() is .Windows {
+        let full = windows_destination(path)?
+        if full.len() < 3 || full.byte(1) != ':' || full.byte(2) != 92 { fail .Io { path: path.clone(), kind: .Invalid } }
+        let drive = std.utf16.utf8_to_utf16(full[0..3])
+        drive.push(0)
+        let volume = Vec.filled(64, 0u16)
+        if WinExtract.volume_name(drive, mut volume, 64) == 0 { fail zip_windows_error(path) }
+        for part in full[3..].clone().split("\\") {
+            if part == "." || part == ".." || part.contains(":") || part.contains("/") ||
+                part.ends_with(".") || part.ends_with(" ") {
+                fail .Io { path: path.clone(), kind: .Invalid }
+            }
+        }
+        return std.path.normalize_in(.Windows, full)
+    }
+    std.sys.Fs.resolve(path) catch { e => fail io(e) }
+}
+
+priv fn zip_windows_error(path: str) -> bloorar.engine.Problem needs { WinExtract } {
+    let code = WinExtract.last_error()
+    let kind: std.sys.IoKind = match code {
+        2 | 3 => .NotFound
+        5 | 32 | 33 => .Denied
+        _ => .Other { code }
+    }
+    .Io { path: path.clone(), kind }
+}
+
+/// Open each prefix without following its final component. Keep all the handles
+/// until the caller finishes using the path. Inputs share neither write-data nor delete.
+fn zip_hold(mut held: WindowsDirs, path: str, output_parent: bool) needs { WinExtract } fails { bloorar.engine.Problem } {
+    if !(std.os.target() is .Windows) { return }
+    let prefix = path[0..3].clone()
+    for part in path[3..].clone().split("\\") {
+        if part.is_empty() { continue }
+        if prefix.len() > 3 { prefix.push("\\") }
+        prefix.push(part)
+        let leaf = prefix.len() == path.len()
+        let wide = std.path.OsPath.from_str(prefix).to_win32_wide() catch { _ => fail .Io { path: prefix.clone(), kind: .Invalid } }
+        // Child staging needs write sharing on the output parent. No component shares delete.
+        let share: u32 = if leaf && output_parent { 3 } else { 1 }
+        let handle = WinExtract.open_root(wide, if leaf { 0x81 } else { 0xa0 }, share, 0, 3, 0x02200000, 0)
+        if handle == 0xffffffffffffffff { fail zip_windows_error(prefix) }
+        held.handles.push(handle)
+        let info: u64 = 0
+        if WinExtract.attributes(handle, 9, mut info, 8) == 0 { fail zip_windows_error(prefix) }
+        if info.to_u32() & 0x400 != 0 { fail .Link { name: prefix.clone() } }
+        if (!leaf || output_parent) && info.to_u32() & 0x10 == 0 { fail .Io { path: prefix.clone(), kind: .Invalid } }
+    }
+}
+
+fn zip_canonical(held: WindowsDirs, path: str) -> str needs { WinExtract } fails { bloorar.engine.Problem } {
+    if held.handles.is_empty() { return path.clone() }
+    let buffer = Vec.filled(32768, 0u16)
+    let n = WinExtract.final_path(held.handles[held.handles.len() - 1], mut buffer, 32768, 0).to_u64()
+    if n == 0 { fail zip_windows_error(path) }
+    if n >= buffer.len() { fail .Io { path: path.clone(), kind: .Invalid } }
+    let full = std.utf16.utf16_to_utf8_strict(buffer[0..n]) catch { _ => fail .Io { path: path.clone(), kind: .Invalid } }
+    if !full.starts_with("\\\\?\\") || full.len() < 7 || full.byte(5) != ':' || full.byte(6) != 92 {
+        fail .Io { path: path.clone(), kind: .Invalid }
+    }
+    full[4..].clone()
+}

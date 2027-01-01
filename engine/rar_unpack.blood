@@ -1,0 +1,490 @@
+/// Decompresses RAR 3/4 ("version 29") and RAR 5 ("version 50") data. It reads no files: the
+/// caller feeds compressed bytes and collects what each run produces.
+/// Ported from rardecode, Copyright (c) 2015 Nicholas Waples, BSD-2-Clause. See docs/THIRD-PARTY-RAR.md.
+namespace bloorar.engine
+
+/// Input that must be buffered, unless the file ends sooner, before a symbol is decoded. The
+/// longest single read is a 64 KiB filter program.
+const RAR_MARGIN: u64 = 131_072
+/// Output produced by one run, unless a longer filter block is pending.
+const RAR_CHUNK: u64 = 262_144
+/// More than the longest match.
+const RAR_SLACK: u64 = 8192
+const RAR_MIN_WINDOW: u64 = 1_048_576
+const RAR_MAX_FILTERS: u64 = 8192
+
+const LENGTH_BASE: [u16; 28] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224]
+const LENGTH_BITS: [u8; 28] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
+const SHORT_BASE: [u8; 8] = [0, 4, 8, 16, 32, 64, 128, 192]
+const SHORT_BITS: [u8; 8] = [2, 2, 3, 4, 5, 6, 6, 6]
+
+@derive(Copy)
+struct Program { kind: FilterKind, len: u64 }
+
+/// Decoder state. It outlives a file, because files of a solid archive continue the previous one.
+pub struct Unpacker {
+    bits: RarBits = RarBits {}
+    ended: bool = false
+    v5: bool = false
+    /// Unset while a file is being decoded and after a failure.
+    ready: bool = false
+
+    window: Vec<u8> = []
+    /// Bytes decoded, and bytes handed out, since the last reset.
+    pos: u64 = 0
+    out_at: u64 = 0
+    file_at: u64 = 0
+    filters: Vec<RarFilter> = []
+    block: Vec<u8> = []
+    spare: Vec<u8> = []
+
+    lengths: Vec<u8> = []
+    main: RarCode = RarCode {}
+    far: RarCode = RarCode {}
+    low: RarCode = RarCode {}
+    again: RarCode = RarCode {}
+    old: [u64; 4] = [0u64; 4]
+    len: u64 = 0
+
+    /// RAR 5: where the current block ends, in bits, and whether it is the file's last.
+    block_end: u64 = 0
+    last_block: bool = true
+
+    /// RAR 3/4.
+    in_block: bool = false
+    text_mode: bool = false
+    file_end: bool = false
+    low_offset: u64 = 0
+    low_repeat: u64 = 0
+    programs: Vec<Program> = []
+    program: u64 = 0
+    escape: u8 = 2
+    ppm: Ppm = Ppm {}
+}
+
+pub fn Unpacker.new() -> Unpacker { Unpacker {} }
+
+/// Prepares for the next file. `solid` keeps the window and tables of the previous one. `window`
+/// must be the largest any file of the same solid run needs.
+pub fn Unpacker.begin(mut u: Unpacker, v5: bool, solid: bool, window: u64) fails { RarFault } {
+    if solid && (!u.ready || u.v5 != v5) { fail .Damaged }
+    u.ready = false
+    u.bits.buf.clear()
+    u.bits.at = 0
+    u.ended = false
+    u.v5 = v5
+    u.block_end = 0
+    u.last_block = false
+    u.file_end = false
+    if !solid {
+        let size = RAR_MIN_WINDOW
+        while size < window { size *= 2 }
+        if u.window.len() != size {
+            u.window = []
+            u.window = Vec.filled(size, 0u8)
+        }
+        u.pos = 0
+        u.out_at = 0
+        u.old = [0u64; 4]
+        u.len = 0
+        u.lengths = Vec.filled(if v5 { 430 } else { 404 }, 0u8)
+        u.in_block = false
+        u.programs.clear()
+        u.program = 0
+        u.escape = 2
+        // A first block without tables must fail, not reuse those of another file.
+        u.main.quick.clear()
+    }
+    u.filters.clear()
+    u.file_at = u.pos
+}
+
+/// Whether `run` needs more input first. `feed` after the last byte is a mistake; call `end_input`.
+pub fn Unpacker.is_hungry(u: Unpacker) -> bool { !u.ended && u.bits.at + RAR_MARGIN * 8 >= u.bits.end() }
+
+pub fn Unpacker.feed(mut u: Unpacker, bytes: [u8]) {
+    let moved = u.bits.feed(bytes)
+    u.block_end = if u.block_end > moved { u.block_end - moved } else { 0 }
+}
+
+pub fn Unpacker.end_input(mut u: Unpacker) { u.ended = true }
+
+/// Decodes some of the file and appends it to `out`. Answers false at the end of the file. `size`
+/// is what the archive says the file holds; decoding stops soon after passing it.
+pub fn Unpacker.run(mut u: Unpacker, size: u64, mut out: Vec<u8>) -> bool fails { RarFault } {
+    let goal = u.out_at + RAR_CHUNK
+    if !u.filters.is_empty() {
+        let f = u.filters[0]
+        if f.start + f.len > goal && f.start <= u.out_at { goal = f.start + f.len }
+    }
+    let more = if u.v5 { u.run50(goal)? } else { u.run29(goal)? }
+    u.flush(!more, mut out)?
+    if u.pos - u.file_at > size { fail .Damaged }
+    if !more { u.ready = true }
+    more
+}
+
+/// Hands out what no pending filter still needs.
+priv fn Unpacker.flush(mut u: Unpacker, last: bool, mut out: Vec<u8>) fails { RarFault } {
+    let done: u64 = 0
+    while done < u.filters.len() {
+        let f = u.filters[done]
+        if f.start > u.out_at {
+            u.copy_out(std.num.min<u64>(f.start, u.pos), mut out)
+            if f.start > u.out_at { break }
+        }
+        if f.start < u.out_at { fail .Damaged }
+        if f.start + f.len > u.pos { break }
+        let from = u.out_at
+        u.block.clear()
+        std.mem.swap(mut u.block, mut out)
+        u.copy_out(f.start + f.len, mut out)
+        std.mem.swap(mut u.block, mut out)
+        loop {
+            u.filters[done].apply(mut u.block, mut u.spare, from - u.file_at)?
+            done += 1
+            if done == u.filters.len() || u.filters[done].start != from { break }
+            if u.filters[done].len != f.len { fail .Damaged }
+        }
+        out.append_copy(u.block)
+    }
+    if last && done < u.filters.len() { fail .Damaged }
+    if done == u.filters.len() { u.copy_out(u.pos, mut out) }
+    if done > 0 {
+        for i in done..u.filters.len() { u.filters[i - done] = u.filters[i] }
+        u.filters.truncate(u.filters.len() - done)
+    }
+}
+
+priv fn Unpacker.copy_out(mut u: Unpacker, to: u64, mut out: Vec<u8>) {
+    while u.out_at < to {
+        let from = u.out_at & (u.window.len() - 1)
+        let n = std.num.min<u64>(to - u.out_at, u.window.len() - from)
+        let at = out.len()
+        out.resize_u8(at + n, 0)
+        out.copy_from_slice(at, u.window.view_of(), from, n)
+        u.out_at += n
+    }
+}
+
+priv fn Unpacker.queue(mut u: Unpacker, f: RarFilter) fails { RarFault } {
+    if f.len == 0 { return }
+    if f.len > u.window.len() - RAR_SLACK || f.start - u.pos > u.window.len() || u.filters.len() >= RAR_MAX_FILTERS { fail .Damaged }
+    if !u.filters.is_empty() && f.start < u.filters[u.filters.len() - 1].start { fail .Damaged }
+    u.filters.push(f)
+}
+
+@inline
+priv fn Unpacker.put(mut u: Unpacker, b: u8) {
+    let at = u.pos & (u.window.len() - 1)
+    u.window[at] = b
+    u.pos += 1
+}
+
+/// Repeats `len` bytes from `distance` back.
+priv fn Unpacker.repeat(mut u: Unpacker, len: u64, distance: u64) fails { RarFault } {
+    let size = u.window.len()
+    if distance == 0 || distance > u.pos || distance > size { fail .Damaged }
+    let to = u.pos & (size - 1)
+    let from = (u.pos - distance) & (size - 1)
+    u.pos += len
+    if distance >= len && to + len <= size && from + len <= size { u.window.copy_within(to, from, len); return }
+    for _ in 0..len {
+        u.window[to] = u.window[from]
+        to = (to + 1) & (size - 1)
+        from = (from + 1) & (size - 1)
+    }
+}
+
+/// Moves recent distance `i` to the front.
+priv fn Unpacker.recall(mut u: Unpacker, i: u64) -> u64 {
+    let d = u.old[i]
+    for k in 0..i { u.old[i - k] = u.old[i - k - 1] }
+    u.old[0] = d
+    d
+}
+
+priv fn Unpacker.remember(mut u: Unpacker, d: u64) {
+    u.old[3] = u.old[2]
+    u.old[2] = u.old[1]
+    u.old[1] = u.old[0]
+    u.old[0] = d
+}
+
+// Where symbol decoding must pause for input, in bits.
+priv fn Unpacker.input_limit(u: Unpacker) -> u64 {
+    let end = u.bits.end()
+    if u.ended { end } else if end > RAR_MARGIN * 8 { end - RAR_MARGIN * 8 } else { 0 }
+}
+
+// RAR 5.
+
+priv fn Unpacker.run50(mut u: Unpacker, goal: u64) -> bool fails { RarFault } {
+    let input = u.input_limit()
+    while u.pos < goal {
+        if u.bits.at >= u.block_end {
+            if u.bits.at > u.block_end && u.block_end > 0 { fail .Damaged }
+            if u.last_block { return false }
+            if u.bits.at >= input { if u.ended { fail .Damaged }; return true }
+            u.header50()?
+            continue
+        }
+        if u.bits.at >= input { if u.ended { fail .Damaged }; return true }
+        let limit = std.num.min<u64>(u.block_end, input)
+        while u.bits.at < limit && u.pos < goal {
+            let s = u.main.next(mut u.bits)?
+            if s < 256 { u.put(s.to_u8()) }
+            else if s >= 262 { u.match50(s - 262)? }
+            else if s >= 258 {
+                let d = u.recall(s - 258)
+                let slot = u.again.next(mut u.bits)?
+                u.len = u.length50(slot)
+                u.repeat(u.len, d)?
+            }
+            else if s == 257 { if u.len != 0 { u.repeat(u.len, u.old[0])? } }
+            else { u.filter50()? }
+        }
+    }
+    true
+}
+
+priv fn Unpacker.header50(mut u: Unpacker) fails { RarFault } {
+    u.bits.align()
+    let flags = u.bits.take(8)
+    let check = u.bits.take(8)
+    let count = ((flags >> 3) & 3) + 1
+    if count == 4 { fail .Damaged }
+    let sum = 0x5a ^ flags
+    let bytes: u64 = 0
+    for i in 0..count {
+        let n = u.bits.take(8)
+        sum = sum ^ n
+        bytes |= n << (i * 8)
+    }
+    if sum != check || bytes == 0 { fail .Damaged }
+    u.block_end = u.bits.at + (bytes - 1) * 8 + (flags & 7) + 1
+    u.last_block = flags & 0x40 != 0
+    if u.ended && u.block_end > u.bits.end() { fail .Damaged }
+    if flags & 0x80 != 0 {
+        read_lengths(mut u.bits, mut u.lengths, false)?
+        u.main.build(u.lengths.view_of()[0..306])?
+        u.far.build(u.lengths.view_of()[306..370])?
+        u.low.build(u.lengths.view_of()[370..386])?
+        u.again.build(u.lengths.view_of()[386..430])?
+    }
+}
+
+@inline
+priv fn Unpacker.length50(mut u: Unpacker, slot: u64) -> u64 {
+    if slot < 8 { return slot + 2 }
+    let bits = slot / 4 - 1
+    ((4 | (slot & 3)) << bits) + u.bits.take(bits) + 2
+}
+
+priv fn Unpacker.match50(mut u: Unpacker, length_slot: u64) fails { RarFault } {
+    let len = u.length50(length_slot)
+    let slot = u.far.next(mut u.bits)?
+    let d = slot + 1
+    if slot >= 4 {
+        let bits = slot / 2 - 1
+        d = ((2 | (slot & 1)) << bits) + 1
+        if bits >= 4 {
+            if bits > 4 { d += u.bits.take(bits - 4) << 4 }
+            d += u.low.next(mut u.bits)?
+        } else { d += u.bits.take(bits) }
+    }
+    if d > 0x100 { len += 1 }
+    if d > 0x2000 { len += 1 }
+    if d > 0x40000 { len += 1 }
+    u.remember(d)
+    u.len = len
+    u.repeat(len, d)?
+}
+
+priv fn Unpacker.filter50(mut u: Unpacker) fails { RarFault } {
+    let start = u.pos + u.number50()
+    let len = u.number50()
+    let kind = u.bits.take(3)
+    let f = match kind {
+        0 => RarFilter { kind: .Delta, start, len, a: u.bits.take(5).to_u32() + 1 }
+        1 => RarFilter { kind: .E8, start, len, v5: true }
+        2 => RarFilter { kind: .E8E9, start, len, v5: true }
+        3 => RarFilter { kind: .Arm, start, len }
+        _ => fail .Filter
+    }
+    u.queue(f)?
+}
+
+priv fn Unpacker.number50(mut u: Unpacker) -> u64 {
+    let count = u.bits.take(2) + 1
+    let v: u64 = 0
+    for i in 0..count { v |= u.bits.take(8) << (i * 8) }
+    v
+}
+
+// RAR 3/4.
+
+priv fn Unpacker.run29(mut u: Unpacker, goal: u64) -> bool fails { RarFault } {
+    // The text model reads ahead, so its last symbols come after the last byte.
+    let input = u.input_limit() + (if u.ended { 1 } else { 0 })
+    while u.pos < goal && !u.file_end {
+        if u.bits.at >= input {
+            if !u.ended { return true }
+            fail .Damaged
+        }
+        if !u.in_block { u.header29()? }
+        if u.text_mode { while u.in_block && !u.file_end && u.pos < goal && u.bits.at < input { u.text29()? } }
+        else { while u.in_block && !u.file_end && u.pos < goal && u.bits.at < input { u.symbol29()? } }
+        if u.bits.at > u.bits.end() { fail .Damaged }
+    }
+    !u.file_end
+}
+
+priv fn Unpacker.header29(mut u: Unpacker) fails { RarFault } {
+    u.bits.align()
+    u.in_block = true
+    u.text_mode = u.bits.take(1) == 1
+    if u.text_mode {
+        let flags = u.bits.take(7)
+        let megabytes = if flags & 0x20 != 0 { u.bits.take(8) + 1 } else { 0 }
+        if flags & 0x40 != 0 { u.escape = u.bits.take(8).to_u8() }
+        let order = (flags & 0x1f) + 1
+        if order > 16 { order = 16 + (order - 16) * 3 }
+        u.ppm.start(mut u.bits, flags & 0x20 != 0, order, megabytes)?
+        return
+    }
+    u.low_offset = 0
+    u.low_repeat = 0
+    let relative = u.bits.take(1) == 1
+    read_lengths(mut u.bits, mut u.lengths, relative)?
+    u.main.build(u.lengths.view_of()[0..299])?
+    u.far.build(u.lengths.view_of()[299..359])?
+    u.low.build(u.lengths.view_of()[359..376])?
+    u.again.build(u.lengths.view_of()[376..404])?
+}
+
+@inline
+priv fn Unpacker.symbol29(mut u: Unpacker) fails { RarFault } {
+    let s = u.main.next(mut u.bits)?
+    if s < 256 { u.put(s.to_u8()) } else { u.special29(s)? }
+}
+
+priv fn Unpacker.special29(mut u: Unpacker, s: u64) fails { RarFault } {
+    if s >= 271 { u.match29(s - 271)?; return }
+    if s >= 263 {
+        let i = s - 263
+        let d = SHORT_BASE[i].to_u64() + 1 + u.bits.take(SHORT_BITS[i].to_u64())
+        u.remember(d)
+        u.len = 2
+        u.repeat(2, d)?
+        return
+    }
+    if s >= 259 {
+        let d = u.recall(s - 259)
+        let slot = u.again.next(mut u.bits)?
+        u.len = LENGTH_BASE[slot].to_u64() + 2 + u.bits.take(LENGTH_BITS[slot].to_u64())
+        u.repeat(u.len, d)?
+        return
+    }
+    if s == 258 { if u.len != 0 { u.repeat(u.len, u.old[0])? }; return }
+    if s == 257 {
+        let flags = u.bits.take(8).to_u8()
+        let n = (flags & 7).to_u64() + 1
+        if n == 7 { n = u.bits.take(8) + 7 } else if n == 8 { n = u.bits.take(16) }
+        let program = Vec.with_capacity<u8>(n + 1)
+        for _ in 0..n { program.push(u.bits.take(8).to_u8()) }
+        u.filter29(flags, move program)?
+        return
+    }
+    // The block ends. "1": another follows. "01": so does the file. "00": only the file ends.
+    if u.bits.take(1) == 1 { u.in_block = false }
+    else {
+        u.file_end = true
+        if u.bits.take(1) == 1 { u.in_block = false }
+    }
+}
+
+priv fn Unpacker.match29(mut u: Unpacker, i: u64) fails { RarFault } {
+    let len = LENGTH_BASE[i].to_u64() + 3 + u.bits.take(LENGTH_BITS[i].to_u64())
+    let slot = u.far.next(mut u.bits)?
+    // Slots 0-3 stand for themselves, 4-35 double every two, then steps of 64 KiB and 256 KiB.
+    let bits: u64 = if slot < 4 { 0 } else if slot < 34 { slot / 2 - 1 } else if slot < 48 { 16 } else { 18 }
+    let d = 1 + (if slot < 4 { slot } else if slot < 34 { (2 | (slot & 1)) << bits } else if slot < 48 { (slot - 32) << 16 } else { (slot - 44) << 18 })
+    if bits >= 4 {
+        if bits > 4 { d += u.bits.take(bits - 4) << 4 }
+        if u.low_repeat > 0 { u.low_repeat -= 1; d += u.low_offset }
+        else {
+            let n = u.low.next(mut u.bits)?
+            if n == 16 { u.low_repeat = 15; d += u.low_offset } else { u.low_offset = n; d += n }
+        }
+    } else { d += u.bits.take(bits) }
+    if d >= 0x2000 { len += 1 }
+    if d >= 0x40000 { len += 1 }
+    u.remember(d)
+    u.len = len
+    u.repeat(len, d)?
+}
+
+priv fn Unpacker.text29(mut u: Unpacker) fails { RarFault } {
+    let c = u.ppm.next(mut u.bits)?
+    if c != u.escape { u.put(c); return }
+    match u.ppm.next(mut u.bits)? {
+        0 => u.in_block = false
+        2 => { u.in_block = false; u.file_end = true }
+        3 => {
+            let flags = u.ppm.next(mut u.bits)?
+            let n = (flags & 7).to_u64() + 1
+            if n == 7 { n = u.ppm.next(mut u.bits)?.to_u64() + 7 }
+            else if n == 8 {
+                let high = u.ppm.next(mut u.bits)?.to_u64()
+                n = (high << 8) | u.ppm.next(mut u.bits)?.to_u64()
+            }
+            let program = Vec.with_capacity<u8>(n)
+            for _ in 0..n { program.push(u.ppm.next(mut u.bits)?) }
+            u.filter29(flags, move program)?
+        }
+        4 => {
+            let d: u64 = 0
+            for _ in 0..3 { d = (d << 8) | u.ppm.next(mut u.bits)?.to_u64() }
+            let n = u.ppm.next(mut u.bits)?.to_u64()
+            u.repeat(n + 32, d + 2)?
+        }
+        5 => {
+            let n = u.ppm.next(mut u.bits)?.to_u64()
+            u.repeat(n + 4, 1)?
+        }
+        _ => u.put(c)
+    }
+}
+
+/// Reads one use of a filter: which program, where, and its starting registers.
+priv fn Unpacker.filter29(mut u: Unpacker, flags: u8, move bytes: Vec<u8>) fails { RarFault } {
+    let b = RarBits { buf: move bytes }
+    if flags & 0x80 != 0 {
+        let n = b.number().to_u64()
+        if n == 0 { u.programs.clear(); u.program = 0 } else { u.program = n - 1 }
+        if u.program > u.programs.len() || u.program > 1024 { fail .Damaged }
+    }
+    let start = u.pos + b.number().to_u64()
+    if flags & 0x40 != 0 { start += 258 }
+    let fresh = u.program == u.programs.len()
+    let len: u64 = if fresh { 0 } else { u.programs[u.program].len }
+    if flags & 0x20 != 0 { len = b.number().to_u64() }
+    let registers = [0u32; 7]
+    if flags & 0x10 != 0 {
+        let mask = b.take(7)
+        for i in 0..7u64 { if (mask >> i) & 1 == 1 { registers[i] = b.number() } }
+    }
+    if fresh {
+        let n = b.number().to_u64()
+        if n == 0 || n > 0x10000 || n * 8 > b.end() { fail .Damaged }
+        let code = Vec.with_capacity<u8>(n)
+        let check: u8 = 0
+        for _ in 0..n { let c = b.take(8).to_u8(); check = check ^ c; code.push(c) }
+        if check != 0 { fail .Damaged }
+        u.programs.push(Program { kind: known_filter(code)?, len })
+    }
+    if b.at > b.end() { fail .Damaged }
+    u.programs[u.program].len = len
+    u.queue(RarFilter { kind: u.programs[u.program].kind, start, len, a: registers[0], b: registers[1] })?
+}

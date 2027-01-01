@@ -197,12 +197,91 @@ def late_create_collision(root, cli, source):
     print("PASS late case-insensitive ZIP creation collision preserves competing bytes and removes staging")
 
 
+def selective(root, run, junction):
+    """`extract ZIP DIR ENTRY...` shares the checks of a full extraction."""
+    def tree(directory):
+        return {p.relative_to(directory).as_posix(): None if p.is_dir() else p.read_bytes()
+                for p in directory.rglob("*")}
+
+    base = root / "selective"
+    base.mkdir()
+    archive = base / "pick.zip"
+    files = {"top.txt": b"top", "docs/a.txt": b"a", "docs/sub/b.txt": b"b", "docs-old/c.txt": b"c",
+             "gravação/東京.txt": b"unicode"}
+    fixture(archive, [("docs/", b""), ("docs/empty/", b""), *files.items()])
+    docs = {"docs": None, "docs/empty": None, "docs/sub": None, "docs/a.txt": b"a", "docs/sub/b.txt": b"b"}
+    for i, (names, expected) in enumerate((
+            (["top.txt"], {"top.txt": b"top"}),
+            (["docs"], docs),
+            (["docs/", "docs/a.txt", "docs/sub", "docs"], docs),
+            (["docs\\sub\\b.txt", "gravação"], {"docs": None, "docs/sub": None, "docs/sub/b.txt": b"b",
+                                                 "gravação": None, "gravação/東京.txt": b"unicode"}))):
+        out = base / f"out-{i}"
+        job = run("extract", archive, out, *names)
+        assert tree(out) == expected, (names, tree(out))
+        assert job.stdout.split()[1] == str(sum(v is not None for v in expected.values())).encode(), job.stdout
+    missing = base / "missing"
+    run("extract", archive, missing, "top.txt", "docs/none", code=1)
+    assert not missing.exists()
+    print("PASS selected files, several items, folders, folder with its child, unknown name before writes")
+
+    out = base / "conflict"
+    out.mkdir()
+    (out / "top.txt").write_bytes(b"mine")
+    job = run("extract", archive, out, "top.txt", "docs/a.txt", code=1)
+    assert b"remain in the destination" in job.stderr
+    assert (out / "top.txt").read_bytes() == b"mine" and (out / "docs/a.txt").read_bytes() == b"a"
+    (out / "docs/sub").mkdir()
+    (out / "docs/sub/b.txt").write_bytes(b"mine")
+    run("extract", archive, out, "docs-old", code=0)  # an existing file outside the selection is no conflict
+    outside = base / "outside"
+    outside.mkdir()
+    linked = base / "linked"
+    linked.mkdir()
+    junction(linked / "docs", outside)
+    run("extract", archive, linked, "docs/a.txt", code=1)
+    assert not list(outside.iterdir())
+    print("PASS selected extraction refuses overwrite and junctions, keeps the rest")
+
+    raw = bytearray(archive.read_bytes())
+    raw[raw.index(b"docs/a.txt") + len(b"docs/a.txt")] ^= 1  # payload of docs/a.txt
+    broken = base / "broken.zip"
+    broken.write_bytes(raw)
+    run("extract", broken, base / "broken", "docs", code=1)
+    assert tree(base / "broken") == {k: v for k, v in docs.items() if k != "docs/a.txt"}
+    run("extract", broken, base / "sound", "top.txt")  # damage in a member that is not decoded goes unseen
+    assert tree(base / "sound") == {"top.txt": b"top"}
+    run("extract", broken, base / "full", code=1)
+
+    for name, entries, code in (("alias", [("ok", b"1"), ("X", b"2"), ("x", b"3")], 1),
+                                ("prefix", [("ok", b"1"), ("f", b"2"), ("F/g", b"3")], 1),
+                                ("unsafe", [("ok", b"1"), ("../escape", b"2"), ("NUL", b"3")], 0)):
+        bad = base / f"{name}.zip"
+        fixture(bad, entries)
+        run("extract", bad, base / name, "ok", code=code)
+        assert (base / name).exists() == (code == 0)
+    run("extract", base / "unsafe.zip", base / "asked", "..", "ok", code=1)
+    assert tree(base / "asked") == {"ok": b"1"} and not (base / "escape").exists()
+
+    # Two directory records over the same bytes: refused although only the sound one is selected.
+    overlap = bytearray(archive.read_bytes())
+    first = overlap.index(b"PK\x01\x02")
+    second = overlap.index(b"PK\x01\x02", first + 4)
+    third = overlap.index(b"PK\x01\x02", second + 4)
+    overlap[third + 42:third + 46] = overlap[second + 42:second + 46]
+    (base / "overlap.zip").write_bytes(overlap)
+    run("extract", base / "overlap.zip", base / "overlap", "docs/a.txt", code=1)
+    assert not (base / "overlap").exists()
+    print("PASS whole-archive conflicts and overlaps refuse a selection, corrupt and unsafe selected members reported")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("--zip64", action="store_true", help="also round-trip a real entry above 4 GiB")
     parser.add_argument("--race-runs", type=int, default=1, help="number of extraction contention trials")
     parser.add_argument("--race-only", action="store_true", help="run only the repeated extraction contention fixture")
+    parser.add_argument("--selective-only", action="store_true", help="run only the selected-entry fixtures")
     parser.add_argument("--scratch-directory", type=Path, help="existing parent on the volume under test")
     args = parser.parse_args()
     cli = args.cli.resolve()
@@ -221,6 +300,9 @@ def main():
     with windows_scratch(args.scratch_directory) as root:
         if args.race_only:
             extraction_race(root, cli, args.race_runs)
+            return
+        selective(root, run, junction)
+        if args.selective_only:
             return
         corpus = root / "source"
         corpus.mkdir()

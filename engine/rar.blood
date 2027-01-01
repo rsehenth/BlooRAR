@@ -1,0 +1,422 @@
+/// Reads RAR 4 and RAR 5 block headers. Every byte is untrusted. The caller owns the file and
+/// passes the bytes found at the offset this reader asks for.
+/// Header layouts were checked against rardecode, Copyright (c) 2015 Nicholas Waples, BSD-2-Clause.
+/// See docs/THIRD-PARTY-RAR.md.
+namespace bloorar.engine
+
+/// `Entry.method` of a compressed RAR file is this plus the decoder version it asks for.
+pub const METHOD_RAR: u16 = 0x100
+pub const METHOD_RAR4: u16 = 0x11d
+pub const METHOD_RAR5: u16 = 0x132
+
+const RAR4_START: u64 = 7
+const RAR5_START: u64 = 8
+const RAR_HEADER_MAX: u64 = 2_097_152
+/// The largest dictionary BlooRAR gives memory to.
+pub const RAR_DICTIONARY_MAX: u64 = 268_435_456
+
+/// What a RAR file needs besides its [[Entry]].
+@derive(Eq, Show)
+pub struct RarInfo {
+    /// Continues the compressed data of the files before it.
+    pub solid: bool = false
+    pub dictionary: u64 = 0
+    pub has_crc: bool = false
+    /// BLAKE2sp, or empty.
+    pub blake: Vec<u8> = []
+    /// Which file of the set holds the data.
+    pub volume: u64 = 0
+    /// Where the data is when it is split over several files, in order. Empty for a whole entry.
+    pub parts: Vec<RarPart> = []
+    /// How the data is encrypted. `.None` in an encrypted entry means a way BlooRAR cannot read.
+    pub lock: Option<RarLock> = .None
+    pub iv: Vec<u8> = []
+    /// The checksums of an encrypted entry are keyed, so they tell nothing about its contents.
+    pub keyed: bool = false
+}
+
+/// What turns a password into the keys of the data. Entries with equal locks share their keys.
+@derive(Eq, Show)
+pub struct RarLock {
+    /// The key derivation repeats two to this power times. Any value: the caller must bound it.
+    pub rounds: u8
+    pub salt: Vec<u8>
+    /// Tells a wrong password: eight bytes and the start of their SHA-256. Empty when not stored.
+    pub check: Vec<u8>
+    /// RAR 4: only the salt counts, and the IV comes from the password too.
+    pub old: bool = false
+}
+
+/// A piece of an entry's packed data. The checksums cover the packed bytes; the last piece has none,
+/// because its header carries those of the whole file.
+@derive(Eq, Show)
+pub struct RarPart {
+    pub volume: u64
+    pub at: u64
+    pub len: u64
+    pub has_crc: bool = false
+    pub crc: u32 = 0
+    pub blake: Vec<u8> = []
+    /// As in [[RarInfo]]. RAR keys only the sums of the whole file, not those of its parts.
+    pub keyed: bool = false
+}
+
+pub struct RarReader {
+    pub entries: Vec<Entry> = []
+    pub info: Vec<RarInfo> = []
+    v5: bool
+    /// The archive header was read.
+    pub started: bool = false
+    /// Set once a file says its headers are encrypted. From there on [[RarReader.step]] takes decrypted
+    /// bytes, and each header is stored as an IV, or its own salt in RAR 4, and whole AES blocks.
+    pub seal: Option<RarLock> = .None
+    /// RAR 3 and later always close the archive with an end block.
+    modern: bool = false
+    header_bytes: u64 = 0
+    /// Belongs to a set of several files.
+    pub split: bool = false
+    /// RAR 4 only: named ".partN.rar". RAR 5 always is.
+    pub numbered: bool = false
+    /// Position in the set of the file being read.
+    pub volume: u64 = 0
+    /// Reads only the archive header, of whichever file of a set.
+    probe: bool = false
+    /// The last entry continues in the next file.
+    open: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum RarStep {
+    /// The header at this offset is this long.
+    Need { bytes: u64 }
+    Next { at: u64 }
+    /// `more`: the set continues in another file.
+    End { more: bool }
+}
+
+pub fn RarReader.new(kind: Kind) -> RarReader { RarReader { v5: kind is .Rar5 } }
+
+pub fn RarReader.start(r: RarReader) -> u64 { if r.v5 { RAR5_START } else { RAR4_START } }
+
+/// For learning from its first block whether a file belongs to a set.
+pub fn RarReader.probe(kind: Kind) -> RarReader { RarReader { v5: kind is .Rar5, probe: true } }
+
+/// Goes on with the next file of the set.
+pub fn RarReader.next_volume(mut r: RarReader) {
+    r.volume += 1
+    r.started = false
+    r.seal = .None
+}
+
+const AES_BLOCK: u64 = 16
+const SALT4: u64 = 8
+
+/// Bytes a header of `total` bytes takes in the file. Of zero, those stored before its AES blocks.
+pub fn RarReader.span(r: RarReader, total: u64) -> u64 {
+    let .Some(lock) = r.seal else { return total }
+    (if lock.old { SALT4 } else { AES_BLOCK }) + (total + AES_BLOCK - 1) / AES_BLOCK * AES_BLOCK
+}
+
+/// Reads the block at offset `at` of a file of `len` bytes. `bytes` starts there, decrypted if the
+/// headers are encrypted.
+pub fn RarReader.step(mut r: RarReader, bytes: [u8], at: u64, len: u64, limits: Limits) -> RarStep fails { Error } {
+    if at == len {
+        if r.v5 || r.modern || !r.started { bad("the archive is cut short")? }
+        return r.end(r.open)?
+    }
+    let least: u64 = 7
+    if len - at < r.span(least) { bad("the archive is cut short")? }
+    if bytes.len() < least { return .Need { bytes: least } }
+    let step = if r.v5 { r.step5(bytes, at, len)? } else { r.step4(bytes, at, len)? }
+    if r.entries.len() > limits.max_entries || r.header_bytes > 67_108_864 { fail .TooManyEntries { count: r.entries.len() } }
+    step
+}
+
+/// The checks on total size every format shares. Call after the last step.
+pub fn RarReader.finish(r: RarReader, len: u64, limits: Limits) fails { Error } { refuse_bomb(r.entries, len, limits)? }
+
+priv fn RarReader.end(r: RarReader, more: bool) -> RarStep fails { Error } {
+    if r.open && !more { bad("the archive is cut short")? }
+    if more && !r.split { fail .Sequence }
+    .End { more }
+}
+
+priv fn RarReader.advance(mut r: RarReader, at: u64, header: u64, data: u64, len: u64) -> RarStep fails { Error } {
+    r.header_bytes += header
+    if data > len - at - header { bad("the archive is cut short")? }
+    .Next { at: at + header + data }
+}
+
+// RAR 4.
+
+priv fn RarReader.step4(mut r: RarReader, bytes: [u8], at: u64, len: u64) -> RarStep fails { Error } {
+    let head = std.bytes.Reader.new(bytes)
+    let crc = need(head.u16_le(), "block header")?
+    let kind = need(head.u8(), "block header")?
+    let flags = need(head.u16_le(), "block header")?
+    let size = need(head.u16_le(), "block header")?.to_u64()
+    if size < 7 { bad("block header size")? }
+    let span = r.span(size)
+    if span > len - at { bad("the archive is cut short")? }
+    if size > bytes.len() { return .Need { bytes: size } }
+    if !r.started && kind != 0x73 { bad("missing archive header")? }
+    // Old comments sit inside the header and are left out of its checksum, as is everything in
+    // authenticity and ownership blocks.
+    let covered = if kind == 0x73 && flags & 2 != 0 { 13 } else if kind == 0x75 { 13 } else { size }
+    // Behind a password the checksum is all that tells a right one, and those blocks are older than that.
+    let unchecked = r.seal.is_none() && (kind == 0x76 || kind == 0x77 || kind == 0x79 || (kind == 0x74 && flags & 8 != 0))
+    if covered > size { bad("block header size")? }
+    if !unchecked && std.hash.crc32_from(0, bytes[2..covered]) & 0xffff != crc.to_u32() { bad("block header checksum")? }
+    let body = std.bytes.Reader.new(bytes[7..size])
+    if kind == 0x73 {
+        r.split = flags & 1 != 0
+        r.numbered = flags & 0x10 != 0
+        // RAR 3 and later mark the first file. The end block carries the number of the others.
+        if r.volume > 0 && (!r.split || flags & 0x100 != 0) { fail .Sequence }
+        r.started = true
+        let next = r.advance(at, span, 0, len)?
+        if flags & 0x80 != 0 { r.seal = .Some(RarLock { rounds: 0, salt: [], check: [], old: true }) }
+        return next
+    }
+    if kind == 0x7b {
+        if flags & 2 != 0 { let _ = need(body.u32_le(), "end block")? }
+        if flags & 8 != 0 && need(body.u16_le(), "end block")?.to_u64() != r.volume { fail .Sequence }
+        return r.end(flags & 1 != 0)?
+    }
+    let data: u64 = if flags & 0x8000 != 0 || kind == 0x74 || kind == 0x7a { need(body.u32_le(), "block header")?.to_u64() } else { 0 }
+    if kind == 0x74 || (kind == 0x7a && flags & 0x100 != 0) { data = r.file4(mut body, flags, data, at + span, kind == 0x74)? }
+    r.advance(at, span, data, len)?
+}
+
+/// Reads a file header and answers its full packed size. Service blocks share the layout and only
+/// need the size.
+priv fn RarReader.file4(mut r: RarReader, mut body: std.bytes.Reader, flags: u16, low: u64, data_at: u64, keep: bool) -> u64 fails { Error } {
+    let size = need(body.u32_le(), "file header")?.to_u64()
+    let host = need(body.u8(), "file header")?
+    let crc = need(body.u32_le(), "file header")?
+    let dos_time = need(body.u32_le(), "file header")?
+    let version = need(body.u8(), "file header")?
+    let method = need(body.u8(), "file header")?
+    let name_len = need(body.u16_le(), "file header")?.to_u64()
+    let attributes = need(body.u32_le(), "file header")?
+    let packed = low
+    if flags & 0x100 != 0 {
+        packed |= need(body.u32_le(), "file header")?.to_u64() << 32
+        size |= need(body.u32_le(), "file header")?.to_u64() << 32
+        if size == std.u64.MAX { bad("unknown file size")? }
+    } else if size == MAX32 { bad("unknown file size")? }
+    if !keep { return packed }
+    let raw = need(body.take(name_len), "file name")?.to_vec()
+    let is_dir = flags & 0xe0 == 0xe0
+    let name = if flags & 0x200 != 0 { unpack_name(raw)? } else { decode_name(raw) }
+    if version >= 29 { r.modern = true }
+    // Older versions encrypt in other ways.
+    let lock: Option<RarLock> = .None
+    if flags & 0x404 == 0x404 && version >= 29 { lock = .Some(RarLock { rounds: 0, salt: need(body.take(SALT4), "file salt")?.to_vec(), check: [], old: true }) }
+    let stored = method == 0x30
+    r.add(Entry {
+        name: if is_dir { "$name/" } else { move name }, raw_name: []
+        method: if stored { METHOD_STORED } else { METHOD_RAR + version.to_u16() }
+        flags: if flags & 4 != 0 { 1 } else { 0 }, crc, packed, size, header_at: data_at, end_limit: 0, is_dir
+        // Hosts 3 to 5 are Unix, classic Mac OS and BeOS; the first stores st_mode.
+        is_symlink: host == 3 && attributes & 0xf000 == 0xa000, dos_time, unix_time: .None
+    }, RarInfo { solid: flags & 0x10 != 0, dictionary: if is_dir || stored { 0 } else { 65536u64 << ((flags >> 5) & 7) }, has_crc: true, lock },
+        flags & 1 != 0, flags & 2 != 0)?
+    packed
+}
+
+/// `before` and `after` say whether the data started in the previous file and goes on in the next.
+priv fn RarReader.add(mut r: RarReader, move e: Entry, move info: RarInfo, before: bool, after: bool) fails { Error } {
+    if before != r.open || (after && !r.split) { fail .Sequence }
+    info.volume = r.volume
+    if before || after {
+        info.parts.push(RarPart { volume: r.volume, at: e.header_at, len: e.packed, has_crc: after && info.has_crc, crc: e.crc
+            blake: if after { info.blake.clone() } else { [] }, keyed: info.keyed })
+    }
+    if before {
+        let last = r.entries.len() - 1
+        let first = r.entries[last]
+        if first.name != e.name || first.size != e.size || first.method != e.method || first.flags != e.flags
+            || first.dos_time != e.dos_time || first.unix_time != e.unix_time { fail .Sequence }
+        // One encrypted stream runs through all the parts.
+        if r.info[last].lock != info.lock || r.info[last].iv != info.iv { fail .Sequence }
+        if e.packed > std.u64.MAX - first.packed { bad("packed size")? }
+        r.entries[last].packed += e.packed
+        r.entries[last].crc = e.crc
+        r.info[last].has_crc = info.has_crc
+        r.info[last].keyed = info.keyed
+        r.info[last].blake = info.blake.clone()
+        r.info[last].parts.append_move(move info.parts)
+    } else {
+        r.entries.push(move e)
+        r.info.push(move info)
+    }
+    r.open = after
+    if after { return }
+    let whole = r.entries[r.entries.len() - 1]
+    let sums = r.info[r.info.len() - 1]
+    if whole.is_dir && whole.size != 0 { bad("directory with contents")? }
+    if whole.is_symlink || (whole.is_encrypted() && sums.lock.is_none()) { return }
+    // Encryption fills the last block up.
+    let filler: u64 = if whole.is_encrypted() { AES_BLOCK - 1 } else { 0 }
+    if filler > 0 && whole.packed % AES_BLOCK != 0 { bad("encrypted entry size")? }
+    if whole.method == METHOD_STORED && (whole.packed < whole.size || whole.packed - whole.size > filler) { bad("stored entry size")? }
+    if whole.size > 0 && !sums.has_crc && sums.blake.is_empty() { bad("file without a checksum")? }
+}
+
+/// RAR 3/4 keeps a plain name, a zero, and instructions that turn it into UTF-16. Without the zero
+/// the name is UTF-8.
+priv fn unpack_name(raw: [u8]) -> str fails { Error } {
+    let zero: u64 = 0
+    while zero < raw.len() && raw[zero] != 0 { zero += 1 }
+    if zero == raw.len() { return decode_name(raw) }
+    let plain = raw[0..zero]
+    let r = std.bytes.Reader.new(raw[zero + 1..])
+    let high = need(r.u8(), "file name")?.to_u16() << 8
+    let units: Vec<u16> = []
+    let flags: u8 = 0
+    let left: u64 = 0
+    while units.len() < plain.len() && r.remaining() > 0 {
+        if left == 0 { flags = need(r.u8(), "file name")?; left = 4; if r.remaining() == 0 { break } }
+        match flags >> 6 {
+            0 => units.push(need(r.u8(), "file name")?.to_u16())
+            1 => units.push(need(r.u8(), "file name")?.to_u16() | high)
+            2 => units.push(need(r.u16_le(), "file name")?)
+            _ => {
+                let n = need(r.u8(), "file name")?
+                let end = std.num.min<u64>(units.len() + (n & 0x7f).to_u64() + 2, plain.len())
+                let shift: Option<u8> = if n & 0x80 != 0 { .Some(need(r.u8(), "file name")?) } else { .None }
+                while units.len() < end {
+                    let c = plain[units.len()]
+                    if shift is .Some(by) { units.push(c.wrapping_add(by).to_u16() | high) } else { units.push(c.to_u16()) }
+                }
+            }
+        }
+        flags = (flags & 0x3f) << 2
+        left -= 1
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+// RAR 5.
+
+priv fn number5(mut r: std.bytes.Reader) -> u64 fails { Error } {
+    let v: u64 = 0
+    for i in 0..10u64 {
+        let b = need(r.u8(), "block header")?
+        if i == 9 && b > 1 { break }
+        v |= (b & 0x7f).to_u64() << (i * 7)
+        if b < 0x80 { return v }
+    }
+    fail .Malformed { what: "block header number" }
+}
+
+priv fn RarReader.step5(mut r: RarReader, bytes: [u8], at: u64, len: u64) -> RarStep fails { Error } {
+    let head = std.bytes.Reader.new(bytes)
+    let crc = need(head.u32_le(), "block header")?
+    let size = number5(mut head)?
+    let total = head.pos() + size
+    if size == 0 || size > RAR_HEADER_MAX { bad("block header size")? }
+    let span = r.span(total)
+    if span > len - at { bad("the archive is cut short")? }
+    if total > bytes.len() { return .Need { bytes: total } }
+    if std.hash.crc32_from(0, bytes[4..total]) != crc { bad("block header checksum")? }
+    let body = std.bytes.Reader.new(bytes[head.pos()..total])
+    let kind = number5(mut body)?
+    let flags = number5(mut body)?
+    let extra_len: u64 = if flags & 1 != 0 { number5(mut body)? } else { 0 }
+    let data: u64 = if flags & 2 != 0 { number5(mut body)? } else { 0 }
+    if extra_len > body.remaining() { bad("extra area size")? }
+    if kind == 4 {
+        if r.started || r.seal.is_some() { bad("misplaced encryption header")? }
+        let (lock, _, _) = lock5(mut body, false)?
+        if lock.is_none() { fail .HiddenNames }
+        let next = r.advance(at, span, data, len)?
+        r.seal = move lock
+        return next
+    }
+    if !r.started && kind != 1 { bad("missing archive header")? }
+    if kind == 1 {
+        let set = number5(mut body)?
+        r.split = set & 1 != 0
+        r.numbered = true
+        let number: u64 = if set & 2 != 0 { number5(mut body)? } else { 0 }
+        if !r.probe && (number != r.volume || (number > 0 && !r.split)) { fail .Sequence }
+        r.started = true
+    }
+    if kind == 5 { return r.end(number5(mut body)? & 1 != 0)? }
+    if kind == 2 {
+        let fields = head.pos() + body.pos()
+        r.file5(bytes[fields..total - extra_len], bytes[total - extra_len..total], data, at + span, flags & 8 != 0, flags & 16 != 0)?
+    }
+    r.advance(at, span, data, len)?
+}
+
+/// Reads the encryption record of the headers, or of an entry, which adds an IV and says whether the
+/// checksums are keyed. `.None` is a version this reader does not know.
+priv fn lock5(mut r: std.bytes.Reader, entry: bool) -> (Option<RarLock>, Vec<u8>, bool) fails { Error } {
+    if number5(mut r)? != 0 { return (.None, [], false) }
+    let flags = number5(mut r)?
+    let rounds = need(r.u8(), "encryption record")?
+    let salt = need(r.take(16), "encryption record")?.to_vec()
+    let iv: Vec<u8> = if entry { need(r.take(AES_BLOCK), "encryption record")?.to_vec() } else { [] }
+    let check: Vec<u8> = if flags & 1 != 0 { need(r.take(12), "encryption record")?.to_vec() } else { [] }
+    (.Some(RarLock { rounds, salt, check }), iv, entry && flags & 2 != 0)
+}
+
+priv fn RarReader.file5(mut r: RarReader, fields: [u8], extra: [u8], packed: u64, data_at: u64, before: bool, after: bool) fails { Error } {
+    let f = std.bytes.Reader.new(fields)
+    let flags = number5(mut f)?
+    let size = number5(mut f)?
+    let _ = number5(mut f)?
+    let unix_time: Option<i64> = .None
+    if flags & 2 != 0 { unix_time = .Some(need(f.u32_le(), "file header")?.to_i64()) }
+    let has_crc = flags & 4 != 0
+    let crc = if has_crc { need(f.u32_le(), "file header")? } else { 0u32 }
+    let packing = number5(mut f)?
+    let _ = number5(mut f)?
+    let name_len = number5(mut f)?
+    let name = decode_name(need(f.take(name_len), "file name")?)
+    if flags & 8 != 0 { bad("unknown file size")? }
+    let is_dir = flags & 1 != 0
+    let info = RarInfo { solid: packing & 0x40 != 0, has_crc }
+    let encrypted = false
+    let is_link = false
+    let x = std.bytes.Reader.new(extra)
+    while x.remaining() > 0 {
+        let n = number5(mut x)?
+        let record = std.bytes.Reader.new(need(x.take(n), "extra record")?)
+        match number5(mut record)? {
+            1 => {
+                encrypted = true
+                let (lock, iv, keyed) = lock5(mut record, true)?
+                info.lock = move lock
+                info.iv = move iv
+                info.keyed = keyed
+            }
+            2 => { if number5(mut record)? == 0 { info.blake = need(record.take(32), "file checksum")?.to_vec() } }
+            3 => {
+                let has = number5(mut record)?
+                if has & 2 != 0 {
+                    unix_time = .Some(if has & 1 != 0 { need(record.u32_le(), "file time")?.to_i64() }
+                        else { (need(record.u64_le(), "file time")? / 10_000_000).to_i64() - 11_644_473_600 })
+                }
+            }
+            // Symbolic links, junctions, hard links and files stored as a copy of another.
+            5 => is_link = true
+            _ => {}
+        }
+    }
+    // Beyond about two centuries around 1970 nanoseconds overflow, and no real file is that old or new.
+    if unix_time is .Some(t) && (t < -8_589_934_592 || t > 8_589_934_592) { unix_time = .None }
+    let version = packing & 0x3f
+    let stored = (packing >> 7) & 7 == 0
+    if !is_dir && !stored { info.dictionary = 131_072u64 << ((packing >> 10) & 15) }
+    r.add(Entry {
+        name: if is_dir { "$name/" } else { move name }, raw_name: []
+        // RAR 7 archives with very large dictionaries use version 1.
+        method: if stored { METHOD_STORED } else if version == 0 { METHOD_RAR5 } else { METHOD_RAR + 70 }
+        flags: if encrypted { 1 } else { 0 }, crc, packed, size, header_at: data_at, end_limit: 0, is_dir
+        is_symlink: is_link, dos_time: 0, unix_time
+    }, move info, before, after)?
+}

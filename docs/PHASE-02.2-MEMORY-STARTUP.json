@@ -1,0 +1,2464 @@
+{
+ "02.1": {
+  "sha256": "fbde085357b7720d84d205cbfedd3cc2756ee31da720c50961b6abd745496b3b",
+  "summary": {
+   "0_suspended": {
+    "private_commit": {
+     "median": 0.38,
+     "min": 0.38,
+     "max": 0.38
+    },
+    "working_set": {
+     "median": 2.45,
+     "min": 2.45,
+     "max": 2.45
+    },
+    "private_ws": {
+     "median": 0.07,
+     "min": 0.07,
+     "max": 0.07
+    },
+    "virtual_size": {
+     "median": 15.45,
+     "min": 15.45,
+     "max": 15.45
+    },
+    "threads": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "heaps": {
+     "median": 0,
+     "min": 0,
+     "max": 0
+    },
+    "private_committed": {
+     "median": 0.17,
+     "min": 0.17,
+     "max": 0.17
+    },
+    "reserved_only": {
+     "median": 9.99,
+     "min": 9.99,
+     "max": 9.99
+    },
+    "mapped_committed": {
+     "median": 0.19,
+     "min": 0.19,
+     "max": 0.19
+    },
+    "image_committed": {
+     "median": 5.11,
+     "min": 5.11,
+     "max": 5.11
+    }
+   },
+   "1_before_window": {
+    "private_commit": {
+     "median": 12.17,
+     "min": 5.25,
+     "max": 12.23
+    },
+    "working_set": {
+     "median": 15.17,
+     "min": 12.62,
+     "max": 15.44
+    },
+    "private_ws": {
+     "median": 3.85,
+     "min": 1.79,
+     "max": 3.88
+    },
+    "virtual_size": {
+     "median": 4271.48,
+     "min": 4261.38,
+     "max": 4271.88
+    },
+    "ms": {
+     "median": 32.28,
+     "min": 24.77,
+     "max": 49.96
+    }
+   },
+   "2_window_created": {
+    "private_commit": {
+     "median": 12.23,
+     "min": 5.26,
+     "max": 12.28
+    },
+    "working_set": {
+     "median": 15.9,
+     "min": 12.82,
+     "max": 16.21
+    },
+    "private_ws": {
+     "median": 3.88,
+     "min": 1.79,
+     "max": 4.08
+    },
+    "virtual_size": {
+     "median": 4291.17,
+     "min": 4262.56,
+     "max": 4299.11
+    },
+    "ms": {
+     "median": 33.51,
+     "min": 25.68,
+     "max": 50.97
+    }
+   },
+   "3_first_frame": {
+    "private_commit": {
+     "median": 179.26,
+     "min": 177.41,
+     "max": 180.81
+    },
+    "working_set": {
+     "median": 135.43,
+     "min": 135.11,
+     "max": 137.31
+    },
+    "private_ws": {
+     "median": 95.2,
+     "min": 94.9,
+     "max": 96.97
+    },
+    "virtual_size": {
+     "median": 6862.86,
+     "min": 6862.8,
+     "max": 6863.07
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.37,
+     "min": 145.46,
+     "max": 147.89
+    },
+    "reserved_only": {
+     "median": 6387.32,
+     "min": 6386.8,
+     "max": 6389.32
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.03,
+     "min": 289.03,
+     "max": 289.03
+    },
+    "ms": {
+     "median": 541.84,
+     "min": 490.36,
+     "max": 556.66
+    }
+   },
+   "4_plus_350ms": {
+    "private_commit": {
+     "median": 183.47,
+     "min": 181.7,
+     "max": 184.0
+    },
+    "working_set": {
+     "median": 138.93,
+     "min": 138.56,
+     "max": 139.05
+    },
+    "private_ws": {
+     "median": 98.55,
+     "min": 98.22,
+     "max": 98.7
+    },
+    "virtual_size": {
+     "median": 6863.07,
+     "min": 6863.07,
+     "max": 6863.16
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.37,
+     "min": 145.6,
+     "max": 147.89
+    },
+    "reserved_only": {
+     "median": 6387.32,
+     "min": 6386.8,
+     "max": 6389.09
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.03,
+     "min": 289.03,
+     "max": 289.03
+    }
+   },
+   "5_plus_2s": {
+    "private_commit": {
+     "median": 183.47,
+     "min": 181.7,
+     "max": 184.37
+    },
+    "working_set": {
+     "median": 138.97,
+     "min": 138.6,
+     "max": 139.05
+    },
+    "private_ws": {
+     "median": 98.59,
+     "min": 98.25,
+     "max": 98.7
+    },
+    "virtual_size": {
+     "median": 6863.07,
+     "min": 6863.07,
+     "max": 6863.16
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.37,
+     "min": 145.6,
+     "max": 148.27
+    },
+    "reserved_only": {
+     "median": 6387.32,
+     "min": 6386.42,
+     "max": 6389.09
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.03,
+     "min": 289.03,
+     "max": 289.03
+    }
+   },
+   "6_idle": {
+    "private_commit": {
+     "median": 183.47,
+     "min": 181.7,
+     "max": 184.37
+    },
+    "working_set": {
+     "median": 138.97,
+     "min": 138.6,
+     "max": 139.07
+    },
+    "private_ws": {
+     "median": 98.59,
+     "min": 98.25,
+     "max": 98.7
+    },
+    "virtual_size": {
+     "median": 6863.07,
+     "min": 6863.07,
+     "max": 6863.16
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.37,
+     "min": 145.6,
+     "max": 148.27
+    },
+    "reserved_only": {
+     "median": 6387.32,
+     "min": 6386.42,
+     "max": 6389.09
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.03,
+     "min": 289.03,
+     "max": 289.03
+    }
+   }
+  },
+  "runs": [
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 2.453125,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.44921875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.10546875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 12.203125,
+     "working_set": 15.171875,
+     "private_ws": 3.8671875,
+     "virtual_size": 4271.48046875,
+     "ms": 49.95900000358233
+    },
+    "2_window_created": {
+     "private_commit": 12.25,
+     "working_set": 15.92578125,
+     "private_ws": 3.8984375,
+     "virtual_size": 4291.2109375,
+     "ms": 50.96939999930328
+    },
+    "3_first_frame": {
+     "private_commit": 177.40625,
+     "working_set": 135.31640625,
+     "private_ws": 95.078125,
+     "virtual_size": 6862.890625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.45703125,
+     "reserved_only": 6389.31640625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29012,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 549.3849999984377
+    },
+    "4_plus_350ms": {
+     "private_commit": 181.9453125,
+     "working_set": 138.93359375,
+     "private_ws": 98.55078125,
+     "virtual_size": 6863.15625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.83203125,
+     "reserved_only": 6388.94140625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29396,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 181.9453125,
+     "working_set": 138.93359375,
+     "private_ws": 98.55078125,
+     "virtual_size": 6863.15625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.83203125,
+     "reserved_only": 6388.94140625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29396,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 181.9453125,
+     "working_set": 138.93359375,
+     "private_ws": 98.55078125,
+     "virtual_size": 6863.15625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.83203125,
+     "reserved_only": 6388.94140625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29396,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      700
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 2.453125,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.44921875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.10546875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 12.171875,
+     "working_set": 15.20703125,
+     "private_ws": 3.84765625,
+     "virtual_size": 4271.5703125,
+     "ms": 36.47590000036871
+    },
+    "2_window_created": {
+     "private_commit": 12.234375,
+     "working_set": 15.8984375,
+     "private_ws": 3.875,
+     "virtual_size": 4291.16796875,
+     "ms": 37.42500000225846
+    },
+    "3_first_frame": {
+     "private_commit": 179.2578125,
+     "working_set": 135.65234375,
+     "private_ws": 95.421875,
+     "virtual_size": 6862.86328125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.4765625,
+     "reserved_only": 6387.26953125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      30868,
+      18788,
+      16388,
+      16384,
+      8188,
+      5164,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 556.6558999998961
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.58203125,
+     "working_set": 139.0390625,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.12890625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.4765625,
+     "reserved_only": 6387.26953125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      30868,
+      18788,
+      16388,
+      16384,
+      8188,
+      5164,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 183.58203125,
+     "working_set": 139.0390625,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.12890625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.4765625,
+     "reserved_only": 6387.26953125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      30868,
+      18788,
+      16388,
+      16384,
+      8188,
+      5164,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 183.58203125,
+     "working_set": 139.0703125,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.12890625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.4765625,
+     "reserved_only": 6387.26953125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      30868,
+      18788,
+      16388,
+      16384,
+      8188,
+      5164,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      700
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.375,
+     "working_set": 2.453125,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.44921875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.10546875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.2578125,
+     "working_set": 12.73828125,
+     "private_ws": 1.8125,
+     "virtual_size": 4262.5859375,
+     "ms": 32.27629999310011
+    },
+    "2_window_created": {
+     "private_commit": 5.28125,
+     "working_set": 12.9765625,
+     "private_ws": 1.8359375,
+     "virtual_size": 4263.34765625,
+     "ms": 33.51229999680072
+    },
+    "3_first_frame": {
+     "private_commit": 180.80859375,
+     "working_set": 137.30859375,
+     "private_ws": 96.96875,
+     "virtual_size": 6863.07421875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3671875,
+     "reserved_only": 6387.32421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5024,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 525.7615999944392
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.47265625,
+     "working_set": 139.05078125,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.07421875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3671875,
+     "reserved_only": 6387.32421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5024,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 183.47265625,
+     "working_set": 139.05078125,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.07421875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3671875,
+     "reserved_only": 6387.32421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5024,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 183.47265625,
+     "working_set": 139.05078125,
+     "private_ws": 98.6953125,
+     "virtual_size": 6863.07421875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3671875,
+     "reserved_only": 6387.32421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5024,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      700
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 2.453125,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.44921875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.10546875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 12.23046875,
+     "working_set": 15.44140625,
+     "private_ws": 3.87890625,
+     "virtual_size": 4271.875,
+     "ms": 24.767199996858835
+    },
+    "2_window_created": {
+     "private_commit": 12.28125,
+     "working_set": 16.20703125,
+     "private_ws": 4.078125,
+     "virtual_size": 4299.10546875,
+     "ms": 25.68009999959031
+    },
+    "3_first_frame": {
+     "private_commit": 179.86328125,
+     "working_set": 135.11328125,
+     "private_ws": 94.90234375,
+     "virtual_size": 6862.8046875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.890625,
+     "reserved_only": 6386.796875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32764,
+      31444,
+      18788,
+      16388,
+      16384,
+      8188,
+      5028,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 490.3556999997818
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.99609375,
+     "working_set": 138.5625,
+     "private_ws": 98.21875,
+     "virtual_size": 6863.0703125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.890625,
+     "reserved_only": 6386.796875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32764,
+      31444,
+      18788,
+      16388,
+      16384,
+      8188,
+      5028,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 184.37109375,
+     "working_set": 138.96875,
+     "private_ws": 98.59375,
+     "virtual_size": 6863.0703125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.265625,
+     "reserved_only": 6386.421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32764,
+      31828,
+      18788,
+      16388,
+      16384,
+      8188,
+      5028,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 184.37109375,
+     "working_set": 138.96875,
+     "private_ws": 98.59375,
+     "virtual_size": 6863.0703125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.265625,
+     "reserved_only": 6386.421875,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32764,
+      31828,
+      18788,
+      16388,
+      16384,
+      8188,
+      5028,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      700
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 2.453125,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.44921875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.10546875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.25390625,
+     "working_set": 12.62109375,
+     "private_ws": 1.79296875,
+     "virtual_size": 4261.3828125,
+     "ms": 30.811900003755
+    },
+    "2_window_created": {
+     "private_commit": 5.2578125,
+     "working_set": 12.8203125,
+     "private_ws": 1.79296875,
+     "virtual_size": 4262.55859375,
+     "ms": 31.896799999231007
+    },
+    "3_first_frame": {
+     "private_commit": 177.8359375,
+     "working_set": 135.43359375,
+     "private_ws": 95.19921875,
+     "virtual_size": 6862.80078125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.59765625,
+     "reserved_only": 6389.0859375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29012,
+      18788,
+      16388,
+      16384,
+      8188,
+      5104,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 541.8382999996538
+    },
+    "4_plus_350ms": {
+     "private_commit": 181.703125,
+     "working_set": 138.59765625,
+     "private_ws": 98.25,
+     "virtual_size": 6863.06640625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.59765625,
+     "reserved_only": 6389.0859375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29012,
+      18788,
+      16388,
+      16384,
+      8188,
+      5104,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 181.703125,
+     "working_set": 138.59765625,
+     "private_ws": 98.25,
+     "virtual_size": 6863.06640625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.59765625,
+     "reserved_only": 6389.0859375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29012,
+      18788,
+      16388,
+      16384,
+      8188,
+      5104,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 181.703125,
+     "working_set": 138.59765625,
+     "private_ws": 98.25,
+     "virtual_size": 6863.06640625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 145.59765625,
+     "reserved_only": 6389.0859375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.02734375,
+     "private_blocks_kib": [
+      32768,
+      29012,
+      18788,
+      16388,
+      16384,
+      8188,
+      5104,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      700
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   }
+  ]
+ },
+ "02.2": {
+  "sha256": "58695395c7213420645cfcd2fa042c885abc0ac9e11e3dd5853b0a51ee080a80",
+  "summary": {
+   "0_suspended": {
+    "private_commit": {
+     "median": 0.38,
+     "min": 0.37,
+     "max": 0.38
+    },
+    "working_set": {
+     "median": 4.85,
+     "min": 4.84,
+     "max": 4.85
+    },
+    "private_ws": {
+     "median": 0.07,
+     "min": 0.07,
+     "max": 0.07
+    },
+    "virtual_size": {
+     "median": 15.48,
+     "min": 15.48,
+     "max": 15.48
+    },
+    "threads": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "heaps": {
+     "median": 0,
+     "min": 0,
+     "max": 0
+    },
+    "private_committed": {
+     "median": 0.17,
+     "min": 0.17,
+     "max": 0.17
+    },
+    "reserved_only": {
+     "median": 9.99,
+     "min": 9.99,
+     "max": 9.99
+    },
+    "mapped_committed": {
+     "median": 0.19,
+     "min": 0.19,
+     "max": 0.19
+    },
+    "image_committed": {
+     "median": 5.14,
+     "min": 5.14,
+     "max": 5.14
+    }
+   },
+   "1_before_window": {
+    "private_commit": {
+     "median": 5.26,
+     "min": 5.1,
+     "max": 5.27
+    },
+    "working_set": {
+     "median": 14.38,
+     "min": 14.35,
+     "max": 14.46
+    },
+    "private_ws": {
+     "median": 1.81,
+     "min": 1.79,
+     "max": 1.82
+    },
+    "virtual_size": {
+     "median": 4261.43,
+     "min": 4261.41,
+     "max": 4261.46
+    },
+    "ms": {
+     "median": 42.03,
+     "min": 28.08,
+     "max": 46.08
+    }
+   },
+   "2_window_created": {
+    "private_commit": {
+     "median": 5.27,
+     "min": 5.12,
+     "max": 12.24
+    },
+    "working_set": {
+     "median": 14.65,
+     "min": 14.44,
+     "max": 17.27
+    },
+    "private_ws": {
+     "median": 1.82,
+     "min": 1.79,
+     "max": 3.88
+    },
+    "virtual_size": {
+     "median": 4263.34,
+     "min": 4261.43,
+     "max": 4271.95
+    },
+    "ms": {
+     "median": 43.3,
+     "min": 29.04,
+     "max": 49.47
+    }
+   },
+   "3_first_frame": {
+    "private_commit": {
+     "median": 179.98,
+     "min": 179.1,
+     "max": 181.57
+    },
+    "working_set": {
+     "median": 136.13,
+     "min": 136.04,
+     "max": 138.44
+    },
+    "private_ws": {
+     "median": 95.18,
+     "min": 95.07,
+     "max": 97.46
+    },
+    "virtual_size": {
+     "median": 6862.89,
+     "min": 6862.84,
+     "max": 6863.18
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.61,
+     "min": 147.27,
+     "max": 148.54
+    },
+    "reserved_only": {
+     "median": 6387.08,
+     "min": 6386.22,
+     "max": 6387.43
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.06,
+     "min": 289.06,
+     "max": 289.06
+    },
+    "ms": {
+     "median": 618.57,
+     "min": 542.81,
+     "max": 735.87
+    }
+   },
+   "4_plus_350ms": {
+    "private_commit": {
+     "median": 183.71,
+     "min": 183.38,
+     "max": 184.65
+    },
+    "working_set": {
+     "median": 139.71,
+     "min": 139.34,
+     "max": 139.72
+    },
+    "private_ws": {
+     "median": 98.7,
+     "min": 98.35,
+     "max": 98.72
+    },
+    "virtual_size": {
+     "median": 6863.15,
+     "min": 6863.1,
+     "max": 6863.18
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.61,
+     "min": 147.27,
+     "max": 148.54
+    },
+    "reserved_only": {
+     "median": 6387.08,
+     "min": 6386.22,
+     "max": 6387.43
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.06,
+     "min": 289.06,
+     "max": 289.06
+    }
+   },
+   "5_plus_2s": {
+    "private_commit": {
+     "median": 183.71,
+     "min": 183.38,
+     "max": 184.65
+    },
+    "working_set": {
+     "median": 139.71,
+     "min": 139.34,
+     "max": 139.72
+    },
+    "private_ws": {
+     "median": 98.7,
+     "min": 98.35,
+     "max": 98.72
+    },
+    "virtual_size": {
+     "median": 6863.15,
+     "min": 6863.1,
+     "max": 6863.18
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.61,
+     "min": 147.27,
+     "max": 148.54
+    },
+    "reserved_only": {
+     "median": 6387.08,
+     "min": 6386.22,
+     "max": 6387.43
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.06,
+     "min": 289.06,
+     "max": 289.06
+    }
+   },
+   "6_idle": {
+    "private_commit": {
+     "median": 183.71,
+     "min": 183.38,
+     "max": 184.65
+    },
+    "working_set": {
+     "median": 139.71,
+     "min": 139.34,
+     "max": 139.72
+    },
+    "private_ws": {
+     "median": 98.7,
+     "min": 98.35,
+     "max": 98.72
+    },
+    "virtual_size": {
+     "median": 6863.15,
+     "min": 6863.1,
+     "max": 6863.18
+    },
+    "threads": {
+     "median": 21,
+     "min": 21,
+     "max": 21
+    },
+    "heaps": {
+     "median": 1,
+     "min": 1,
+     "max": 1
+    },
+    "private_committed": {
+     "median": 147.61,
+     "min": 147.27,
+     "max": 148.54
+    },
+    "reserved_only": {
+     "median": 6387.08,
+     "min": 6386.22,
+     "max": 6387.43
+    },
+    "mapped_committed": {
+     "median": 39.36,
+     "min": 39.36,
+     "max": 39.36
+    },
+    "image_committed": {
+     "median": 289.06,
+     "min": 289.06,
+     "max": 289.06
+    }
+   }
+  },
+  "runs": [
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 4.84765625,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.48046875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.13671875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.25390625,
+     "working_set": 14.34765625,
+     "private_ws": 1.79296875,
+     "virtual_size": 4261.43359375,
+     "ms": 45.07699999521719
+    },
+    "2_window_created": {
+     "private_commit": 5.25390625,
+     "working_set": 14.4375,
+     "private_ws": 1.79296875,
+     "virtual_size": 4261.43359375,
+     "ms": 46.37699999875622
+    },
+    "3_first_frame": {
+     "private_commit": 181.5703125,
+     "working_set": 138.4375,
+     "private_ws": 97.4609375,
+     "virtual_size": 6863.1484375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3984375,
+     "reserved_only": 6387.3359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5048,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 735.8705000006012
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.5078125,
+     "working_set": 139.5859375,
+     "private_ws": 98.58984375,
+     "virtual_size": 6863.1484375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3984375,
+     "reserved_only": 6387.3359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5048,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 183.5078125,
+     "working_set": 139.5859375,
+     "private_ws": 98.58984375,
+     "virtual_size": 6863.1484375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3984375,
+     "reserved_only": 6387.3359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5048,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 183.5078125,
+     "working_set": 139.5859375,
+     "private_ws": 98.58984375,
+     "virtual_size": 6863.1484375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.3984375,
+     "reserved_only": 6387.3359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5048,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      732
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.3828125,
+     "working_set": 4.84765625,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.48046875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.13671875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.26171875,
+     "working_set": 14.45703125,
+     "private_ws": 1.8125,
+     "virtual_size": 4261.44921875,
+     "ms": 42.029800002637785
+    },
+    "2_window_created": {
+     "private_commit": 5.2734375,
+     "working_set": 14.6484375,
+     "private_ws": 1.8203125,
+     "virtual_size": 4263.38671875,
+     "ms": 43.30420000042068
+    },
+    "3_first_frame": {
+     "private_commit": 179.98046875,
+     "working_set": 136.125,
+     "private_ws": 95.16015625,
+     "virtual_size": 6862.88671875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.25390625,
+     "reserved_only": 6386.484375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      31700,
+      18788,
+      16388,
+      16384,
+      8188,
+      5132,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 630.9841999973287
+    },
+    "4_plus_350ms": {
+     "private_commit": 184.36328125,
+     "working_set": 139.71875,
+     "private_ws": 98.72265625,
+     "virtual_size": 6863.15234375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.25390625,
+     "reserved_only": 6386.484375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      31700,
+      18788,
+      16388,
+      16384,
+      8188,
+      5132,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 184.36328125,
+     "working_set": 139.71875,
+     "private_ws": 98.72265625,
+     "virtual_size": 6863.15234375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.25390625,
+     "reserved_only": 6386.484375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      31700,
+      18788,
+      16388,
+      16384,
+      8188,
+      5132,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 184.36328125,
+     "working_set": 139.71875,
+     "private_ws": 98.72265625,
+     "virtual_size": 6863.15234375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.25390625,
+     "reserved_only": 6386.484375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      31700,
+      18788,
+      16388,
+      16384,
+      8188,
+      5132,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      732
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 4.84765625,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.48046875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.13671875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.2578125,
+     "working_set": 14.36328125,
+     "private_ws": 1.80859375,
+     "virtual_size": 4261.40625,
+     "ms": 46.07609999948181
+    },
+    "2_window_created": {
+     "private_commit": 12.23828125,
+     "working_set": 17.265625,
+     "private_ws": 3.8828125,
+     "virtual_size": 4271.9453125,
+     "ms": 49.465199997939635
+    },
+    "3_first_frame": {
+     "private_commit": 179.09765625,
+     "working_set": 136.0390625,
+     "private_ws": 95.07421875,
+     "virtual_size": 6862.85546875,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.2734375,
+     "reserved_only": 6387.43359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      30740,
+      18788,
+      16388,
+      16384,
+      8188,
+      5068,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 542.8059000041685
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.3828125,
+     "working_set": 139.34375,
+     "private_ws": 98.34765625,
+     "virtual_size": 6863.12109375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.2734375,
+     "reserved_only": 6387.43359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      30740,
+      18788,
+      16388,
+      16384,
+      8188,
+      5068,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 183.3828125,
+     "working_set": 139.34375,
+     "private_ws": 98.34765625,
+     "virtual_size": 6863.12109375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.2734375,
+     "reserved_only": 6387.43359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      30740,
+      18788,
+      16388,
+      16384,
+      8188,
+      5068,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 183.3828125,
+     "working_set": 139.34375,
+     "private_ws": 98.34765625,
+     "virtual_size": 6863.12109375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.2734375,
+     "reserved_only": 6387.43359375,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      30740,
+      18788,
+      16388,
+      16384,
+      8188,
+      5068,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      732
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37109375,
+     "working_set": 4.84375,
+     "private_ws": 0.06640625,
+     "virtual_size": 15.48046875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.13671875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.09765625,
+     "working_set": 14.44921875,
+     "private_ws": 1.81640625,
+     "virtual_size": 4261.40625,
+     "ms": 41.54769999877317
+    },
+    "2_window_created": {
+     "private_commit": 5.125,
+     "working_set": 14.765625,
+     "private_ws": 1.83984375,
+     "virtual_size": 4263.34375,
+     "ms": 42.99739999987651
+    },
+    "3_first_frame": {
+     "private_commit": 179.25,
+     "working_set": 136.12890625,
+     "private_ws": 95.17578125,
+     "virtual_size": 6862.8359375,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.60546875,
+     "reserved_only": 6387.08203125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5252,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 618.5702000002493
+    },
+    "4_plus_350ms": {
+     "private_commit": 183.70703125,
+     "working_set": 139.71484375,
+     "private_ws": 98.71484375,
+     "virtual_size": 6863.1015625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.60546875,
+     "reserved_only": 6387.08203125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5252,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 183.70703125,
+     "working_set": 139.71484375,
+     "private_ws": 98.71484375,
+     "virtual_size": 6863.1015625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.60546875,
+     "reserved_only": 6387.08203125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5252,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 183.70703125,
+     "working_set": 139.71484375,
+     "private_ws": 98.71484375,
+     "virtual_size": 6863.1015625,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 147.60546875,
+     "reserved_only": 6387.08203125,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32760,
+      30912,
+      18788,
+      16388,
+      16384,
+      8188,
+      5252,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      732
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   },
+   {
+    "0_suspended": {
+     "private_commit": 0.37890625,
+     "working_set": 4.84765625,
+     "private_ws": 0.0703125,
+     "virtual_size": 15.48046875,
+     "threads": 1,
+     "heaps": 0,
+     "private_committed": 0.16796875,
+     "reserved_only": 9.98828125,
+     "mapped_committed": 0.1875,
+     "image_committed": 5.13671875,
+     "private_blocks_kib": []
+    },
+    "1_before_window": {
+     "private_commit": 5.265625,
+     "working_set": 14.3828125,
+     "private_ws": 1.81640625,
+     "virtual_size": 4261.46484375,
+     "ms": 28.077099996153265
+    },
+    "2_window_created": {
+     "private_commit": 5.26953125,
+     "working_set": 14.546875,
+     "private_ws": 1.81640625,
+     "virtual_size": 4262.640625,
+     "ms": 29.039599998213816
+    },
+    "3_first_frame": {
+     "private_commit": 180.5234375,
+     "working_set": 136.5859375,
+     "private_ws": 95.59375,
+     "virtual_size": 6863.17578125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.5390625,
+     "reserved_only": 6386.22265625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      32148,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ],
+     "ms": 576.1235999962082
+    },
+    "4_plus_350ms": {
+     "private_commit": 184.6484375,
+     "working_set": 139.7109375,
+     "private_ws": 98.69921875,
+     "virtual_size": 6863.17578125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.5390625,
+     "reserved_only": 6386.22265625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      32148,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "5_plus_2s": {
+     "private_commit": 184.6484375,
+     "working_set": 139.7109375,
+     "private_ws": 98.69921875,
+     "virtual_size": 6863.17578125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.5390625,
+     "reserved_only": 6386.22265625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      32148,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "6_idle": {
+     "private_commit": 184.6484375,
+     "working_set": 139.7109375,
+     "private_ws": 98.69921875,
+     "virtual_size": 6863.17578125,
+     "threads": 21,
+     "heaps": 1,
+     "private_committed": 148.5390625,
+     "reserved_only": 6386.22265625,
+     "mapped_committed": 39.35546875,
+     "image_committed": 289.05859375,
+     "private_blocks_kib": [
+      32768,
+      32148,
+      18788,
+      16388,
+      16384,
+      8188,
+      4956,
+      4100,
+      4096,
+      4092,
+      2044,
+      1028,
+      1028,
+      1024,
+      1020,
+      1020,
+      512,
+      320,
+      320,
+      308,
+      272
+     ]
+    },
+    "geometry": {
+     "client": [
+      1080,
+      732
+     ],
+     "dpi": 96,
+     "screen": [
+      2560,
+      1440
+     ]
+    }
+   }
+  ]
+ }
+}

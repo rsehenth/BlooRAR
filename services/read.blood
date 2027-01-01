@@ -1,4 +1,4 @@
-/// Lists, verifies and extracts ZIP archives. Payloads stream through fixed-size buffers, one
+/// Lists, verifies and extracts archives. Payloads stream through fixed-size buffers, one
 /// entry per worker.
 namespace bloorar.services
 
@@ -7,10 +7,36 @@ const STEP: u64 = 262_144
 /// Maximum central directory bytes held in memory.
 const DIRECTORY_MAX: u64 = 67_108_864
 
+/// A file an archive was read from, and what tells it apart from a later replacement.
+@derive(Eq)
+pub struct Origin {
+    pub path: str
+    id: Option<std.sys.FileId>
+    len: u64
+    modified: std.time.Timestamp
+}
+
+priv fn origin(fd: std.os.Fd, path: str) -> Origin needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let st = std.sys.Fs.stat_fd(fd) catch { e => fail io(e) }
+    Origin { path: path.clone(), id: st.file_id(), len: st.len, modified: st.modified }
+}
+
+/// Opens a file again, refusing one that was replaced or written to since.
+priv fn reopen(s: Origin) -> std.os.Fd needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let fd = std.sys.Fs.open(s.path, .Read) catch { e => fail io(e) }
+    let now = origin(fd, s.path) catch { e => { std.sys.Fs.close_quiet(move fd); fail e } }
+    if now != s { std.sys.Fs.close_quiet(move fd); fail .Changed { path: s.path.clone() } }
+    fd
+}
+
 pub struct Listing {
     pub path: str
     pub len: u64
     pub entries: Vec<bloorar.engine.Entry>
+    /// The file, or every file of a RAR set in order.
+    pub sources: Vec<Origin> = []
+    /// One per entry in a RAR archive, empty for ZIP.
+    pub rar: Vec<bloorar.engine.RarInfo> = []
 }
 
 pub fn Listing.total(l: Listing) -> u64 {
@@ -19,13 +45,25 @@ pub fn Listing.total(l: Listing) -> u64 {
     n
 }
 
-/// Reads the table of contents. No payload is decoded.
-pub fn list(path: str, limits: bloorar.engine.Limits) -> Listing needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+/// Reads an archive that was listed before, and refuses it when its files are no longer the same.
+pub fn list_again(before: [Origin], limits: bloorar.engine.Limits, password: [u8]) -> Listing needs { std.sys.Fs, std.sys.Clock, WinCrypt } fails { bloorar.engine.Problem } {
+    for s in before { std.sys.Fs.close_quiet(reopen(s)?) }
+    let l = list(before[0].path, limits, password)?
+    if l.sources.len() != before.len() { fail .Changed { path: l.path.clone() } }
+    for i in 0..before.len() { if l.sources[i] != before[i] { fail .Changed { path: before[i].path.clone() } } }
+    l
+}
+
+/// Reads the table of contents. No payload is decoded. The password, or nothing, only matters when
+/// the archive hides its names: other archives list without it and it is not checked.
+pub fn list(path: str, limits: bloorar.engine.Limits, password: [u8]) -> Listing needs { std.sys.Fs, std.sys.Clock, WinCrypt } fails { bloorar.engine.Problem } {
     let fd = std.sys.Fs.open(path, .Read) catch { e => fail io(e) }
     defer { std.sys.Fs.close_quiet(move fd) }
-    let len = std.sys.Fs.size(fd) catch { e => fail io(e) }
+    let file = origin(fd, path)?
+    let len = file.len
     let head = read_at(fd, path, 0, if len < 262 { len } else { 262 })?
     let kind = bloorar.engine.kind_of(head)
+    if kind is .Rar4 | .Rar5 { return list_rar(fd, move file, kind, limits, password)? }
     let tail_len = if len < bloorar.engine.TAIL_MAX { len } else { bloorar.engine.TAIL_MAX }
     let tail = read_at(fd, path, len - tail_len, tail_len)?
     let located = bloorar.engine.locate(tail, len - tail_len) catch {
@@ -47,7 +85,7 @@ pub fn list(path: str, limits: bloorar.engine.Limits) -> Listing needs { std.sys
     if dir.len > DIRECTORY_MAX { fail .Archive { path: path.clone(), error: .TooManyEntries { count: dir.count } } }
     let bytes = read_at(fd, path, dir.at, dir.len)?
     let entries = bloorar.engine.read_directory(bytes, dir, limits) catch { e => fail .Archive { path: path.clone(), error: e } }
-    Listing { path: path.clone(), len, entries }
+    Listing { path: path.clone(), len, entries, sources: [move file] }
 }
 
 priv fn read_at(fd: std.os.Fd, path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { bloorar.engine.Problem } {
@@ -57,18 +95,34 @@ priv fn read_at(fd: std.os.Fd, path: str, at: u64, len: u64) -> Vec<u8> needs { 
 @derive(Copy)
 priv enum Outcome { Done { bytes: u64 }, Skipped, DirectoryReady }
 
-/// Decodes every entry and checks its size and CRC-32 without writing anything.
-pub fn verify(l: Listing, p: Progress) -> Report needs { std.sys.Fs, std.tasks.Tasks } {
-    p.total.store(l.total(), .Relaxed)
-    let order = Vec.with_capacity<u64>(l.entries.len())
-    for i in 0..l.entries.len() { order.push(i) }
-    let results = std.tasks.par_map_dynamic(order, 1) { i => try verify_one(l, l.entries[i], p) }
-    collect(move results)
+/// Decodes every entry and checks its size and checksums without writing anything. Fails before
+/// decoding when the archive needs a password and `password` is not it.
+pub fn verify(l: Listing, password: [u8], p: Progress) -> Report needs { std.sys.Fs, std.tasks.Tasks, WinCrypt } fails { bloorar.engine.Problem } {
+    let keys = unlock(l, Vec.filled(l.rar.len(), true), password, p)?
+    defer { keys.close() }
+    set_progress_totals(p, l.total(), l.entries.len())
+    let batches = if l.rar.is_empty() {
+        let single = Vec.with_capacity<Vec<u64>>(l.entries.len())
+        for i in 0..l.entries.len() { single.push([i]) }
+        single
+    } else { rar_batches(l, Vec.filled(l.entries.len(), true)) }
+    collect(in_order(l.entries.len(), std.tasks.par_map_dynamic(batches, 1) { batch => verify_all(l, batch, keys, p) }))
 }
 
-priv fn verify_one(l: Listing, e: bloorar.engine.Entry, p: Progress) -> Outcome needs { std.sys.Fs } fails { bloorar.engine.Problem } {
-    decode(l, e, p, { _ => () })?
-    .Done { bytes: e.size }
+priv fn verify_all(l: Listing, batch: [u64], keys: RarKeys, p: Progress) -> Vec<(u64, Result<Outcome, bloorar.engine.Problem>)> needs { std.sys.Fs, WinCrypt } {
+    let rar = RarState.new()
+    defer { rar.close() }
+    let results: Vec<(u64, Result<Outcome, bloorar.engine.Problem>)> = []
+    for i in batch { results.push((i, try verify_one(l, i, keys, p, mut rar))) }
+    results
+}
+
+priv fn verify_one(l: Listing, i: u64, keys: RarKeys, p: Progress, mut rar: RarState) -> Outcome needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem } {
+    check_stop(p)?
+    started(p, l.entries[i].name)
+    decode(l, i, keys, p, mut rar, { _ => () })?
+    completed(p)
+    .Done { bytes: l.entries[i].size }
 }
 
 priv fn collect(move results: Vec<Result<Outcome, bloorar.engine.Problem>>) -> Report {
@@ -80,7 +134,11 @@ priv fn collect(move results: Vec<Result<Outcome, bloorar.engine.Problem>>) -> R
             .Ok(.DirectoryReady) => {}
             .Ok(.Skipped) => report.skipped += 1
             .Err(.Cancelled) => cancelled = true
-            .Err(e) => report.problems.push(move e)
+            .Err(e) => {
+                // Every entry left meets the same replaced file; saying so once is enough.
+                let n = report.problems.len()
+                if !(e is .Changed { .. }) || n == 0 || report.problems[n - 1] != e { report.problems.push(move e) }
+            }
         }
     }
     if cancelled { report.problems.push(.Cancelled) }
@@ -89,9 +147,11 @@ priv fn collect(move results: Vec<Result<Outcome, bloorar.engine.Problem>>) -> R
 
 /// Streams one entry's contents to `sink`, then checks size and CRC-32. `sink` has seen the bytes
 /// by the time a bad checksum fails, so callers must be able to throw them away.
-priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> () from { sink } fails E)
-    needs { std.sys.Fs } fails { bloorar.engine.Problem, E }
+priv fn decode(l: Listing, i: u64, keys: RarKeys, p: Progress, mut rar: RarState, sink: [u8] -> () from { sink } fails E)
+    needs { std.sys.Fs, WinCrypt } fails { bloorar.engine.Problem, E }
 {
+    if !l.rar.is_empty() { decode_rar(l, i, keys, p, mut rar, sink)?; return }
+    let e = l.entries[i]
     check_stop(p)?
     if e.is_encrypted() { fail bloorar.engine.Problem.Encrypted { name: e.name.clone() } }
     if e.method != bloorar.engine.METHOD_STORED && e.method != bloorar.engine.METHOD_DEFLATE {
@@ -102,7 +162,7 @@ priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> (
     if e.flags & ~supported != 0 {
         fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: .Malformed { what: "unsupported general-purpose entry flags" } }
     }
-    let fd = std.sys.Fs.open(l.path, .Read) catch { x => fail io(x) }
+    let fd = reopen(l.sources[0])?
     defer { std.sys.Fs.close_quiet(move fd) }
     let head = read_at(fd, l.path, e.header_at, bloorar.engine.LOCAL_LEN + e.raw_name.len())?
     let local = bloorar.engine.payload_at(head, e) catch { x => fail bloorar.engine.Problem.Archive { path: l.path.clone(), error: x } }
@@ -123,7 +183,7 @@ priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> (
         while at < end {
             check_stop(p)?
             input.clear()
-            fill(fd, l, e, at, end, mut input)?
+            fill(fd, l.path, e.name, at, end, mut input)?
             crc = std.hash.crc32_from(crc, input)
             sink(input.view_of())?
             at += input.len()
@@ -144,7 +204,7 @@ priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> (
         check_stop(p)?
         if at < end {
             let before = input.len()
-            fill(fd, l, e, at, end, mut input)?
+            fill(fd, l.path, e.name, at, end, mut input)?
             at += input.len() - before
         }
         if at == end && !sent_trailer {
@@ -175,8 +235,8 @@ priv fn decode(l: Listing, e: bloorar.engine.Entry, p: Progress, sink: [u8] -> (
     if written != e.size || d.members() != 1 { fail bloorar.engine.Problem.Damaged { name: e.name.clone() } }
 }
 
-priv fn fill(fd: std.os.Fd, l: Listing, e: bloorar.engine.Entry, at: u64, end: u64, mut input: std.bytes.Bytes) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+priv fn fill(fd: std.os.Fd, path: str, name: str, at: u64, end: u64, mut input: std.bytes.Bytes) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
     let want = if end - at < STEP { end - at } else { STEP }
-    let got = std.sys.Fs.read_at(fd, at, want, mut input) catch { std.sys.IoError { kind, .. } => fail .Io { path: l.path.clone(), kind } }
-    if got == 0 { fail .Damaged { name: e.name.clone() } }
+    let got = std.sys.Fs.read_at(fd, at, want, mut input) catch { std.sys.IoError { kind, .. } => fail .Io { path: path.clone(), kind } }
+    if got == 0 { fail .Damaged { name: name.clone() } }
 }

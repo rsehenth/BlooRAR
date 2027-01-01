@@ -6,16 +6,18 @@ fn usage(lang: bloorar.i18n.Language) needs { std.sys.Stdio } fails { std.sys.Io
         BlooRAR 0.0.1 — Built with Blood. Engineered for speed.
         $intro:
           bloorar-cli [--pt-br] create [--store] ZIP INPUT [INPUT ...]
-          bloorar-cli [--pt-br] list ZIP
-          bloorar-cli [--pt-br] verify ZIP
-          bloorar-cli [--pt-br] extract ZIP DIRECTORY
+          bloorar-cli [--pt-br] [--password-stdin] list ARCHIVE
+          bloorar-cli [--pt-br] [--password-stdin] verify ARCHIVE
+          bloorar-cli [--pt-br] [--password-stdin] extract ARCHIVE DIRECTORY [ENTRY ...]
         """
     let policy = bloorar.i18n.volume_policy(lang)
-    std.sys.Stdio.write_out("$help\n$policy\n")?
+    let password = bloorar.i18n.choose(lang, "A password is asked for when needed, or read as the first line of standard input with --password-stdin. It is never an argument.",
+        "A senha é pedida quando necessária, ou lida da primeira linha da entrada padrão com --password-stdin. Ela nunca é um argumento.")
+    std.sys.Stdio.write_out("$help\n$policy\n$password\n")?
 }
 
-fn run(args: [str], lang: bloorar.i18n.Language) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish }
+fn run(args: [str], lang: bloorar.i18n.Language, from_stdin: bool, mut secret: std.bytes.Bytes) -> u8
+    needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloorar.services.WinExtract, bloorar.services.WinPublish, bloorar.services.WinCrypt }
     fails { std.sys.IoError, bloorar.engine.Problem }
 {
     if args.len() == 0 || args[0] == "--help" {
@@ -24,22 +26,38 @@ fn run(args: [str], lang: bloorar.i18n.Language) -> u8
     }
     let command = args[0]
     let progress = bloorar.services.Progress.new()
-    if command == "create" && args.len() >= 3 {
+    defer { progress.close() }
+    if command == "create" && !from_stdin && args.len() >= 3 {
         let store = args[1] == "--store"
         let output = if store { 2 } else { 1 }
         if args.len() <= output + 1 { usage(lang)?; return 2 }
         let options = bloorar.services.Options { level: if store { 0 } else { 6 } }
         return print_report(bloorar.services.create(args[output], args[output + 1..], options, progress)?, lang)?
     }
-    if ((command == "list" || command == "verify") && args.len() == 2) || (command == "extract" && args.len() == 3) {
-        let listing = bloorar.services.list(args[1], bloorar.engine.Limits {})?
+    if ((command == "list" || command == "verify") && args.len() == 2) || (command == "extract" && args.len() >= 3) {
+        if from_stdin { read_password(mut secret)? }
+        let limits = bloorar.engine.Limits {}
+        let listing = bloorar.services.list(args[1], limits, secret) catch {
+            issue => { ask_password(mut secret, issue, lang)?; bloorar.services.list(args[1], limits, secret)? }
+        }
         if command == "list" {
             for entry in listing.entries { std.sys.Stdio.write_out("${entry.size}\t${entry.name}\n")? }
             return 0
         }
-        let report = if command == "verify" { bloorar.services.verify(listing, progress) }
-            else { bloorar.services.extract(listing, args[2], .Refuse, progress)? }
-        return print_report(report, lang)?
+        let report = if command == "verify" {
+            bloorar.services.verify(listing, secret, progress) catch {
+                issue => { ask_password(mut secret, issue, lang)?; bloorar.services.verify(listing, secret, progress)? }
+            }
+        } else {
+            let scope: bloorar.services.Scope = if args.len() == 3 { .All } else { .Only { names: args[3..].to_vec() } }
+            bloorar.services.extract(listing, scope, args[2], .Refuse, secret, progress) catch {
+                issue => { ask_password(mut secret, issue, lang)?; bloorar.services.extract(listing, scope, args[2], .Refuse, secret, progress)? }
+            }
+        }
+        let code = print_report(report, lang)?
+        if command == "extract" && code != 0 && report.files > 0 { std.sys.Stdio.write_err_bytes("${bloorar.i18n.kept_files(lang)}\n")? }
+        if command == "extract" && code == 0 && args.len() > 3 { std.sys.Stdio.write_out("${bloorar.i18n.partial_check(lang)}\n")? }
+        return code
     }
     usage(lang)?
     2
@@ -52,12 +70,20 @@ fn print_report(report: bloorar.services.Report, lang: bloorar.i18n.Language) ->
     if report.problems.is_empty() { 0 } else { 1 }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Clock } {
     let args = std.os.args()
-    let pt = args.len() > 0 && args[0] == "--pt-br"
+    let pt = false
+    let from_stdin = false
+    let first: u64 = 0
+    while first < args.len() && (args[first] == "--pt-br" || args[first] == "--password-stdin") {
+        if args[first] == "--pt-br" { pt = true } else { from_stdin = true }
+        first += 1
+    }
+    let secret = std.bytes.Bytes.new()
+    defer secret.zeroize()
     let lang: bloorar.i18n.Language = if pt { .Portuguese } else { .English }
-    provide { bloorar.services.WinExtract, bloorar.services.WinPublish, std.tasks.Tasks = std.tasks.PoolTasks } {
-        run(args[(if pt { 1 } else { 0 })..], lang) catch {
+    provide { bloorar.services.WinExtract, bloorar.services.WinPublish, bloorar.services.WinCrypt, std.tasks.Tasks = std.tasks.PoolTasks } {
+        run(args[first..], lang, from_stdin, mut secret) catch {
         std.sys.IoError { .. } => 1
         p => {
             let _ = try std.sys.Stdio.write_err_bytes("${bloorar.i18n.problem(lang, p)}\n")

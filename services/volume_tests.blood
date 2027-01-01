@@ -1,0 +1,75 @@
+namespace bloorar.services
+
+priv fn vint(mut out: std.bytes.Bytes, n: u64) {
+    let left = n
+    while left > 127 { out.push_byte((left & 127).to_u8() | 128); left >>= 7 }
+    out.push_byte(left.to_u8())
+}
+
+/// A RAR 5 block: checksum, length, type, flags, data length, fields, data.
+priv fn block(mut out: std.bytes.Bytes, kind: u8, flags: u8, fields: [u8], data: [u8]) {
+    let body = std.bytes.Bytes.new()
+    body.push_byte(kind)
+    body.push_byte(flags)
+    if flags & 2 != 0 { vint(mut body, data.len()) }
+    body.push_bytes(fields)
+    let head = std.bytes.Bytes.new()
+    vint(mut head, body.len())
+    head.push_bytes(body.view_of())
+    out.push_u32_le(std.hash.crc32_from(0, head.view_of()))
+    out.push_bytes(head.view_of())
+    out.push_bytes(data)
+}
+
+/// File `n` of a set that stores `whole` as "a.txt", cut in three.
+priv fn part(whole: str, n: u64) -> Vec<u8> {
+    let third = whole.len() / 3
+    let data = std.bytes.of_str(whole)[n * third..if n == 2 { whole.len() } else { (n + 1) * third }].to_vec()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"Rar!\x1a\x07\x01\x00")
+    block(mut out, 1, 0, if n == 0 { b"\x01".to_vec() } else { [3u8, n.to_u8()].to_vec() }, b"")
+    let fields = std.bytes.Bytes.new()
+    fields.push_byte(4)
+    vint(mut fields, whole.len())
+    fields.push_byte(32)
+    fields.push_u32_le(std.hash.crc32_from(0, if n == 2 { std.bytes.of_str(whole) } else { data.clone() }))
+    fields.push_bytes(b"\x00\x00\x05a.txt")
+    block(mut out, 2, 2 | (if n > 0 { 8u8 } else { 0 }) | (if n < 2 { 16u8 } else { 0 }), fields.view_of(), data)
+    block(mut out, 5, 0, if n < 2 { b"\x01" } else { b"\x00" }, b"")
+    out.into_vec()
+}
+
+test "a RAR set is read whole from any part, and stops when a part is missing, foreign or replaced" {
+    provide { std.sys.Host, WinCrypt, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloorar-set")?
+        defer { let _ = try dir.close() }
+        let set = std.path.join(dir.path(), "x.part")
+        let limits = bloorar.engine.Limits {}
+        for n in 0..3u64 { std.sys.Fs.write("${set}${n + 1}.rar", part("the quick brown fox", n))? }
+        let l = list("${set}3.rar", limits, b"")?
+        let progress = Progress.new()
+        defer { progress.close() }
+        assert l.path == "${set}1.rar" && l.entries.len() == 1 && l.sources.len() == 3
+        let report = verify(l, b"", progress)?
+        assert report.problems.is_empty() && report.bytes == 19
+
+        // The same bytes in another file, then other bytes under the same names.
+        std.sys.Fs.write("${set}4.rar", part("the quick brown fox", 2))?
+        std.sys.Fs.rename("${set}4.rar", "${set}3.rar")?
+        assert (try list_again(l.sources, limits, b"")) is .Err(.Changed { .. })
+        progress.reset()
+        let later = verify(l, b"", progress)?
+        assert later.files == 0 && later.problems.len() == 1 && later.problems[0] is .Changed { .. }
+
+        std.sys.Fs.write("${set}2.rar", part("THE QUICK BROWN FOX", 1))?
+        let mixed = list("${set}1.rar", limits, b"")?
+        progress.reset()
+        let bad = verify(mixed, b"", progress)?
+        assert bad.files == 0 && bad.problems[0] is .Damaged { .. }
+
+        std.sys.Fs.write("${set}2.rar", part("the quick brown fox", 2))?
+        assert (try list("${set}1.rar", limits, b"")) is .Err(.Archive { error: .Sequence, .. })
+        std.sys.Fs.remove("${set}2.rar")?
+        assert (try list("${set}1.rar", limits, b"")) is .Err(.MissingPart { .. })
+    }
+}

@@ -1,16 +1,31 @@
 /// Each Windows output is anchored to a chain of open, non-reparse directory handles.
 namespace bloorar.services
 
+/// What to take out of an archive.
+pub enum Scope {
+    All
+    /// Paths as the archive lists them. A folder stands for everything inside it.
+    Only { names: Vec<str> }
+}
+
 priv struct Plan { entry: u64, path: str }
 
-pub fn extract(l: Listing, dest: str, how: Overwrite, p: Progress) -> Report
-    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, WinExtract } fails { bloorar.engine.Problem }
+/// Fails before touching the destination when a wanted entry needs a password and `password` opens none.
+pub fn extract(l: Listing, scope: Scope, dest: str, how: Overwrite, password: [u8], p: Progress) -> Report
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, WinExtract, WinCrypt } fails { bloorar.engine.Problem }
 {
     if !(std.os.target() is .Windows) || how is .Replace { fail .ExtractionUnavailable }
     check_stop(p)?
-    p.total.store(l.total(), .Relaxed)
     let refused: Vec<bloorar.engine.Problem> = []
-    let plans = plan(l, mut refused, p)?
+    let plans = plan(l, scope, mut refused, p)?
+    let chosen = Vec.filled(l.rar.len(), false)
+    if !l.rar.is_empty() { for x in plans { chosen[x.entry] = true } }
+    let needed = if l.rar.is_empty() { [] } else { rar_needed(l, chosen) }
+    let bytes = p.total.load(.Relaxed)
+    for i in 0..needed.len() { if needed[i] && !chosen[i] { bytes += l.entries[i].size } }
+    set_progress_totals(p, bytes, p.items_total.load(.Relaxed))
+    let keys = unlock(l, needed, password, p)?
+    defer { keys.close() }
     let path = windows_destination(dest)?
     let root = windows_root(path)?
     let held = WindowsDirs { handles: [root] }
@@ -23,7 +38,13 @@ pub fn extract(l: Listing, dest: str, how: Overwrite, p: Progress) -> Report
         if safe != trimmed { fail .Io { path: dest.clone(), kind: .Invalid } }
     }
     let anchor = windows_walk(mut held, root, relative, dest, p)?
-    let results = std.tasks.par_map_dynamic(plans, 1) { x => try extract_one(l, l.entries[x.entry], anchor, x, how, p) }
+    let results: Vec<Result<Outcome, bloorar.engine.Problem>> = if l.rar.is_empty() {
+        std.tasks.par_map_dynamic(plans, 1) { x =>
+            let rar = RarState.new()
+            defer { rar.close() }
+            try extract_one(l, anchor, x, how, keys, p, mut rar)
+        }
+    } else { extract_rar(l, plans, chosen, needed, anchor, how, keys, p) }
     let report = collect(move results)
     refused.append_move(move report.problems)
     report.problems = move refused
@@ -33,25 +54,34 @@ pub fn extract(l: Listing, dest: str, how: Overwrite, p: Progress) -> Report
     report
 }
 
-/// Rejects archive-internal case and file/directory conflicts before opening the destination.
-priv fn plan(l: Listing, mut refused: Vec<bloorar.engine.Problem>, p: Progress) -> Vec<Plan>
+/// Rejects archive-internal case and file/directory conflicts before opening the destination. The
+/// whole archive is checked whatever the scope: leaving an entry out must not hide a conflict.
+priv fn plan(l: Listing, scope: Scope, mut refused: Vec<bloorar.engine.Problem>, p: Progress) -> Vec<Plan>
     fails { bloorar.engine.Problem }
 {
+    let chosen = choose(l, scope, p)?
+    let bytes: u64 = 0
+    let files: u64 = 0
     let names: Vec<(str, u64)> = []
     let plans: Vec<Plan> = []
     for i in 0..l.entries.len() {
         check_stop(p)?
         let e = l.entries[i]
-        if e.is_symlink { refused.push(.Link { name: e.name.clone() }); continue }
-        let rel = bloorar.engine.safe_path(e.name) catch { why => { refused.push(.Name { name: e.name.clone(), why }); continue } }
-        names.push((rel.upper(), plans.len()))
-        plans.push(Plan { entry: i, path: move rel })
+        // Nothing is written for a link or an unsafe name, so one left out needs no report.
+        if e.is_symlink { if chosen[i] { refused.push(.Link { name: e.name.clone() }) }; continue }
+        let rel = bloorar.engine.safe_path(e.name) catch { why => { if chosen[i] { refused.push(.Name { name: e.name.clone(), why }) }; continue } }
+        names.push((rel.upper(), i))
+        if chosen[i] {
+            bytes += e.size
+            if !e.is_dir { files += 1 }
+            plans.push(Plan { entry: i, path: move rel })
+        }
     }
     names.sort()
     for i in 0..names.len() {
         check_stop(p)?
         let key = names[i].0
-        let e = l.entries[plans[names[i].1].entry]
+        let e = l.entries[names[i].1]
         if i > 0 && names[i - 1].0 == key { fail .Duplicate { name: e.name.clone() } }
         if !e.is_dir {
             let prefix = "$key/"
@@ -59,7 +89,30 @@ priv fn plan(l: Listing, mut refused: Vec<bloorar.engine.Problem>, p: Progress) 
             if at < names.len() && names[at].0.starts_with(prefix) { fail .Duplicate { name: e.name.clone() } }
         }
     }
+    p.total.store(bytes, .Relaxed)
+    p.items_total.store(files, .Relaxed)
     plans
+}
+
+/// Marks each entry the scope covers, once, however many selected paths lead to it.
+priv fn choose(l: Listing, scope: Scope, p: Progress) -> Vec<bool> fails { bloorar.engine.Problem } {
+    let .Only { names } = scope else { return Vec.filled(l.entries.len(), true) }
+    let chosen = Vec.filled(l.entries.len(), false)
+    // The closing slash keeps "a" from covering "a-b" and puts everything under "a" in one run.
+    let paths = Vec.with_capacity<(str, u64)>(l.entries.len())
+    for i in 0..l.entries.len() {
+        check_stop(p)?
+        paths.push(("${bloorar.engine.plain_path(l.entries[i].name)}/", i))
+    }
+    paths.sort()
+    for name in names {
+        check_stop(p)?
+        let path = "${bloorar.engine.plain_path(name)}/"
+        let at = lower_bound(paths, path)
+        if path == "/" || at == paths.len() || !paths[at].0.starts_with(path) { fail .Missing { name: name.clone() } }
+        while at < paths.len() && paths[at].0.starts_with(path) { chosen[paths[at].1] = true; at += 1 }
+    }
+    chosen
 }
 
 priv fn lower_bound(names: Vec<(str, u64)>, key: str) -> u64 {
@@ -72,21 +125,48 @@ priv fn lower_bound(names: Vec<(str, u64)>, key: str) -> u64 {
     lo
 }
 
-priv fn extract_one(l: Listing, e: bloorar.engine.Entry, root: u64, x: Plan, how: Overwrite, p: Progress) -> Outcome
-    needs { std.sys.Fs, std.sys.Clock, WinExtract } fails { bloorar.engine.Problem }
+/// `needed` adds to the chosen entries those that are only decoded to reach them.
+priv fn extract_rar(l: Listing, plans: Vec<Plan>, chosen: Vec<bool>, needed: Vec<bool>, root: u64, how: Overwrite, keys: RarKeys, p: Progress) -> Vec<Result<Outcome, bloorar.engine.Problem>>
+    needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, WinExtract, WinCrypt }
 {
+    // Where the plan of each chosen entry is.
+    let at = Vec.filled(l.entries.len(), 0u64)
+    for k in 0..plans.len() { at[plans[k].entry] = k }
+    in_order(l.entries.len(), std.tasks.par_map_dynamic(rar_batches(l, needed), 1) { batch =>
+        let rar = RarState.new()
+        defer { rar.close() }
+        let results: Vec<(u64, Result<Outcome, bloorar.engine.Problem>)> = []
+        for i in batch {
+            if chosen[i] { results.push((i, try extract_one(l, root, plans[at[i]], how, keys, p, mut rar))) }
+            // A failure here resurfaces in the entries that depend on this one.
+            else {
+                if !p.stop.load(.Relaxed) { started(p, l.entries[i].name) }
+                let _ = try decode_rar(l, i, keys, p, mut rar, { _ => () })
+            }
+        }
+        results
+    })
+}
+
+priv fn extract_one(l: Listing, root: u64, x: Plan, how: Overwrite, keys: RarKeys, p: Progress, mut rar: RarState) -> Outcome
+    needs { std.sys.Fs, std.sys.Clock, WinExtract, WinCrypt } fails { bloorar.engine.Problem }
+{
+    let e = l.entries[x.entry]
     check_stop(p)?
+    started(p, e.name)
+    // An entry that cannot be decrypted leaves no trace in the destination.
+    if !l.rar.is_empty() { let _ = keys.of(l, x.entry)? }
     let held = WindowsDirs { handles: [] }
     defer { held.close() }
     if e.is_dir {
-        decode(l, e, p, { _ => () })?
+        decode(l, x.entry, keys, p, mut rar, { _ => () })?
         let _ = windows_walk(mut held, root, x.path, e.name, p)?
         return .DirectoryReady
     }
     let dir = std.path.parent_view_in(.Posix, x.path) ?? ""
     let parent = windows_walk(mut held, root, if dir == "." { "" } else { dir.to_owned() }, e.name, p)?
     let out = windows_temp(parent, e.name, x.entry)?
-    decode(l, e, p, { bytes => out.write(bytes, e.name)? }) catch {
+    decode(l, x.entry, keys, p, mut rar, { bytes => out.write(bytes, e.name)? }) catch {
         issue => {
             if out.discard() is .Some(cleanup) { fail cleanup }
             fail issue
@@ -97,6 +177,7 @@ priv fn extract_one(l: Listing, e: bloorar.engine.Entry, root: u64, x: Plan, how
         bloorar.engine.Problem.Io { kind: .Exists, .. } if how is .Skip => return .Skipped
         issue => fail issue
     }
+    completed(p)
     .Done { bytes: e.size }
 }
 

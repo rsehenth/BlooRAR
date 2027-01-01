@@ -1,0 +1,260 @@
+/// Drag and drop with Windows Explorer, called on the window thread between runner updates. The COM
+/// objects are in `win_drag.c`.
+namespace bloorar.gui
+
+@target(os: "windows")
+shareable extern service WinDrag {
+    fn drop_open(window: u64) -> u32 = "bloorar_drop_open"
+    fn drop_accept(on: u32) = "bloorar_drop_accept"
+    fn drop_next() -> u32 = "bloorar_drop_next"
+    fn drop_units() -> u64 = "bloorar_drop_units"
+    fn drop_take(@ptr mut units: [u16], count: u64) = "bloorar_drop_take"
+    fn begin() = "bloorar_drag_begin"
+    fn run(window: u64, @ptr paths: [u16], units: u64, @ptr dialog: [u16], dialog_units: u64, @ptr label: [u16]) -> u32 = "bloorar_drag_run"
+    fn phase() -> u32 = "bloorar_drag_phase"
+    fn pause() = "bloorar_drag_pause"
+    fn share(percent: i32) -> u32 = "bloorar_drag_share"
+    fn answer(ok: u32) = "bloorar_drag_answer"
+}
+
+/// What the last drag left to tell the person.
+enum Notice {
+    /// Several files dropped where one is opened.
+    OneArchive
+    Folder { path: str }
+    /// Items of another program, with no file behind them.
+    NotFiles
+    Unreadable
+    NotAdded { names: str, issue: bloorar.engine.Problem }
+    SameName { name: str }
+    Handed { files: u64, bytes: u64, clean: bool }
+    /// Dropped on something other than a folder in Explorer.
+    Refused
+    TargetFailed { prepared: bool, clean: bool }
+    NotPrepared { issue: bloorar.engine.Problem, more: u64, clean: bool }
+    CleanupPending
+}
+
+/// Splits paths that end in a zero each.
+fn split_paths(units: [u16]) -> Vec<str> fails { std.Malformed } {
+    let paths: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..units.len() {
+        if units[i] != 0 { continue }
+        if i > from { paths.push(std.utf16.utf16_to_utf8_strict(units[from..i])?) }
+        from = i + 1
+    }
+    paths
+}
+
+/// Takes what was dropped on the main window: sources while New ZIP is open, otherwise an archive.
+fn receive(mut s: State, kind: u32, jobs: std.sync.Channel<Order>, progress: bloorar.services.Progress)
+    needs { WinDrag, std.sys.Fs, bloorar.services.WinExtract }
+{
+    s.outcome = .None
+    s.picker_error = .None
+    if kind != 1 { s.notice = .Some(if kind == 2 { Notice.NotFiles } else { .Unreadable }); return }
+    let count = WinDrag.drop_units()
+    let units = Vec.filled(count, 0u16)
+    WinDrag.drop_take(mut units, count)
+    let paths = split_paths(units) catch { std.Malformed { .. } => { s.notice = .Some(.Unreadable); return } }
+    s.notice = .None
+    if s.dialog is .New {
+        let result = bloorar.services.admit(s.create_sources, paths)
+        add_sources(mut s, result.added)
+        if !result.refused.is_empty() {
+            let names: Vec<str> = []
+            for (path, _) in result.refused { names.push(file_name(path)) }
+            s.notice = .Some(.NotAdded { names: std.text.join(names, ", "), issue: result.refused[0].1.clone() })
+        }
+        return
+    }
+    if paths.len() != 1 { s.notice = .Some(.OneArchive); return }
+    let path = paths[0].clone()
+    let folder = (try std.sys.Fs.stat(path)) is .Ok(std.sys.Stat { kind: .Dir, .. })
+    if folder { s.notice = .Some(.Folder { path }) } else { start(mut s, .Open { path }, jobs, progress) }
+}
+
+/// Selected items that are not already inside another selected folder: each becomes one item at the
+/// destination, so they need different names.
+fn dragged(tree: Tree, picks: [bool]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let inside = Vec.with_capacity<bool>(tree.items.len())
+    // `build_tree` lists a folder before anything in it.
+    for i in 0..tree.items.len() {
+        let parent = tree.items[i].parent
+        let covered = parent != ROOT && inside[parent]
+        if picks[i] && !covered { out.push(i) }
+        inside.push(picks[i] || covered)
+    }
+    out
+}
+
+fn repeated_name(tree: Tree, items: [u64]) -> Option<str> {
+    // Sorted, because a map of names chosen by the archive's author can be made slow on purpose.
+    let names = Vec.with_capacity<(str, u64)>(items.len())
+    for i in items { names.push((tree.items[i].name.upper(), i)) }
+    names.sort()
+    for k in 1..names.len() { if names[k].0 == names[k - 1].0 { return .Some(tree.items[names[k].1].name.clone()) } }
+    .None
+}
+
+enum Prepared {
+    /// The drag ended before there was anything to do.
+    Nothing
+    Ready { files: u64, bytes: u64 }
+    Failed { issue: bloorar.engine.Problem, more: u64 }
+}
+
+/// Drags the selection to Explorer. The files are extracted to a folder of their own once the button
+/// is released over a folder, by the same job as any extraction, and Explorer gets them only if every
+/// one is complete and checked.
+fn drag_out(mut s: State, owner: u64, temp: str, pipe: std.sync.Shared<WorkerPipe>)
+    needs { WinDrag, WinPassword, bloorar.services.WinStage, std.sys.Threads }
+{
+    let items = dragged(s.tree, s.picks)
+    if items.is_empty() || !(s.busy is .Idle) { return }
+    s.outcome = .None
+    s.picker_error = .None
+    s.notice = .None
+    if repeated_name(s.tree, items) is .Some(name) { s.notice = .Some(.SameName { name }); return }
+    let stage = bloorar.services.Stage.open(temp) catch { issue => { s.notice = .Some(.NotPrepared { issue, more: 0, clean: true }); return } }
+    let names: Vec<str> = []
+    let units: Vec<u16> = []
+    for i in items {
+        let name = item_path(s.tree, i)
+        push_text(mut units, "${stage.path}\\${name.replace("/", "\\")}")
+        names.push(move name)
+    }
+    let dialog = progress_dialog(s.lang)
+    let label = std.utf16.utf8_to_utf16(tr(s, "Extracting and checking before the copy…", "Extraindo e conferindo antes da cópia…"))
+    label.push(0)
+    let dest = stage.path.clone()
+    WinDrag.begin()
+    let shared = std.sync.Shared.share<WorkerPipe>(pipe)
+    let started = std.sys.Thread.spawn((move shared, s.sources.clone(), move names, move dest, owner, s.lang, stage.lease),
+        std.sys.Thread.Options { name: .Some("BlooRAR drag preparation") }, { move args =>
+            let (shared, sources, names, dest, window, lang, lease) = move args
+            let prepared = shared.with({ p => prepare_drag(sources, names, dest, window, lang, lease, p.jobs, p.replies, p.progress) })
+            std.sync.Shared.release_with(move shared, close_pipe)
+            prepared
+        })
+    let task = match move started {
+        .Ok(thread) => move thread
+        .Err(error) => {
+            let (shared, _, _, _, _, _, _) = move error.arg
+            std.sync.Shared.release_with(move shared, close_pipe)
+            let clean = stage.close()
+            s.notice = .Some(.TargetFailed { prepared: false, clean })
+            return
+        }
+    }
+    let end = WinDrag.run(owner, units, units.len(), dialog, dialog.len(), label)
+    let prepared = task.join()
+    let clean = stage.close()
+    s.notice = match move prepared {
+        .Failed { issue, more } => .Some(.NotPrepared { issue: move issue, more, clean })
+        .Ready { files, bytes } => .Some(if end == 1 { Notice.Handed { files, bytes, clean } } else { .TargetFailed { prepared: true, clean } })
+        .Nothing => if !clean { .Some(.CleanupPending) } else if end == 2 { .Some(Notice.Refused) }
+            else if end == 4 { .Some(.TargetFailed { prepared: false, clean }) } else { .None }
+    }
+}
+
+/// Waits for the release and extracts. Runs beside the window thread, which is inside the drag.
+fn prepare_drag(sources: [bloorar.services.Origin], names: [str], dest: str, owner: u64, lang: bloorar.i18n.Language, lease: u64,
+    jobs: std.sync.Channel<Order>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress) -> Prepared
+    needs { WinDrag, WinPassword, bloorar.services.WinStage }
+{
+    while WinDrag.phase() == 1 { WinDrag.pause() }
+    if WinDrag.phase() != 2 { return .Nothing }
+    let job = Job.Extract { archive: .Snapshot { sources: sources.to_vec() }, scope: .Only { names: names.to_vec() }, dest: dest.clone() }
+    let result = extract_for_drag(move job, owner, lang, jobs, replies, progress)
+    if result is .Ready { .. } && bloorar.services.WinStage.handoff(lease) == 0 {
+        WinDrag.answer(0)
+        return .Failed { issue: .Io { path: dest.clone(), kind: .Denied }, more: 0 }
+    }
+    WinDrag.answer(if result is .Ready { .. } { 1 } else { 0 })
+    result
+}
+
+fn extract_for_drag(move job: Job, owner: u64, lang: bloorar.i18n.Language, jobs: std.sync.Channel<Order>, replies: std.sync.Channel<Reply>, progress: bloorar.services.Progress) -> Prepared
+    needs { WinDrag, WinPassword }
+{
+    let order = Order { job: move job, secret: std.bytes.Bytes.new() }
+    loop {
+        progress.reset()
+        if !jobs.try_send(move order).is_ok() { return .Failed { issue: .Cancelled, more: 0 } }
+        let reply = loop {
+            if replies.recv_timeout(100_000_000) is .Ok(reply) { break move reply }
+            let total = progress.total.load(.Relaxed)
+            let share = if total == 0 { 0 } else { std.num.min<u64>(99, progress.done.load(.Relaxed) / (total / 100 + 1)) }
+            if WinDrag.share(share.to_i32()) != 0 { progress.cancel() }
+        }
+        match move reply {
+            .Finished { report } => {
+                // All or nothing: Explorer could not be told what is missing.
+                if report.problems.is_empty() { return .Ready { files: report.files, bytes: report.bytes } }
+                return .Failed { issue: report.problems[0].clone(), more: report.problems.len() - 1 }
+            }
+            .Locked { job: again, issue } => {
+                if WinDrag.share(-1) != 0 { return .Failed { issue: .Cancelled, more: 0 } }
+                let typed = password_for(owner, lang, again, issue, true) catch { PickerError.Native { .. } | PickerError.Invalid => return .Failed { issue: move issue, more: 0 } }
+                let _ = WinDrag.share(0)
+                let .Some(secret) = move typed else { return .Failed { issue: .Cancelled, more: 0 } }
+                order = Order { job: move again, secret: move secret }
+            }
+            .Failed { issue } => return .Failed { issue: move issue, more: 0 }
+            .Opened { .. } => return .Nothing
+        }
+    }
+}
+
+fn progress_dialog(lang: bloorar.i18n.Language) -> Vec<u16> {
+    let t = dialog_template([0, 0, 220, 62], 2, "BlooRAR")
+    push_item(mut t, 0x5000_0080, [7u16, 10, 206, 20, 101], 0x82, "")
+    push_item(mut t, 0x5001_0001, [163u16, 41, 50, 14, 2], 0x80, bloorar.i18n.choose(lang, "Cancel", "Cancelar"))
+    t
+}
+
+fn notice_text(s: State, notice: Notice) -> (str, str) {
+    match notice {
+        .OneArchive => (tr(s, "Drop one archive at a time", "Solte um arquivo compactado por vez"),
+            tr(s, "To compress several items, open New ZIP and drop them there. For an archive in parts, any single part is enough.",
+                "Para compactar vários itens, abra Novo ZIP e solte-os lá. Para um arquivo em partes, basta uma delas."))
+        .Folder { path } => ("${tr(s, "This is a folder, not an archive:", "Isto é uma pasta, não um arquivo compactado:")} ${file_name(path)}",
+            tr(s, "To compress it, open New ZIP and drop it there.", "Para compactá-la, abra Novo ZIP e solte-a lá."))
+        .NotFiles => (tr(s, "These items are not files on this computer", "Estes itens não são arquivos deste computador"),
+            tr(s, "They are inside an e-mail, a ZIP open in Explorer or similar. Save them first.",
+                "Estão em um e-mail, em um ZIP aberto no Explorer ou similar. Salve-os antes."))
+        .Unreadable => (tr(s, "Could not read what was dropped", "Não foi possível ler o que foi solto"),
+            tr(s, "Nothing was opened or added.", "Nada foi aberto nem adicionado."))
+        .NotAdded { names, issue } => ("${tr(s, "Not added:", "Não adicionado:")} $names", bloorar.i18n.problem(s.lang, issue))
+        .SameName { name } => ("${tr(s, "Two selected items have the same name:", "Dois itens selecionados têm o mesmo nome:")} $name",
+            tr(s, "Drag them one at a time, or use Extract, which keeps their folders.", "Arraste um de cada vez ou use Extrair, que mantém as pastas."))
+        .Handed { files, bytes, clean } => {
+            let detail = tr(s, "Explorer can replace files if you approve. Extract refuses replacements. Explorer does not confirm each item. Check for a partial copy or skipped items.",
+                "O Explorer pode substituir arquivos se você aprovar. Extrair recusa substituir. O Explorer não confirma cada item. Confira se a cópia ficou parcial ou se houve itens ignorados.")
+            ("${tr(s, "Checked and handed to Explorer:", "Conferido e entregue ao Explorer:")} ${amount(s, files, bytes)}", cleanup_detail(s, detail, clean))
+        }
+        .Refused => (tr(s, "Nothing was extracted: drop on a folder in Windows Explorer", "Nada foi extraído: solte em uma pasta do Explorador de Arquivos"),
+            tr(s, "Programs, shortcuts to programs and other applications are not supported. Use Extract instead.",
+                "Programas, atalhos de programas e outros aplicativos não são suportados. Use Extrair."))
+        .TargetFailed { prepared, clean } => (
+            if prepared { tr(s, "Prepared and checked", "Preparado e conferido") } else { tr(s, "Drag could not start", "Não foi possível iniciar o arraste") },
+            cleanup_detail(s, tr(s, "No items were handed to Explorer.", "Nenhum item foi entregue ao Explorer."), clean))
+        .NotPrepared { issue, more, clean } => {
+            let detail = bloorar.i18n.problem(s.lang, issue)
+            if more > 0 { detail.push("  (+$more)") }
+            (tr(s, "Nothing was handed to Explorer", "Nada foi entregue ao Explorer"), cleanup_detail(s, detail, clean))
+        }
+        .CleanupPending => (tr(s, "Temporary files remain", "Ainda há arquivos temporários"),
+            tr(s, "Unencrypted copies from an earlier drag may be in %TEMP%\\BlooRAR-drag-v2. When Explorer is not copying from it, delete that folder. Deleting does not wipe the data from the disk.",
+                "Pode haver cópias sem criptografia de um arraste anterior em %TEMP%\\BlooRAR-drag-v2. Quando o Explorer não estiver copiando de lá, apague essa pasta. Apagar não elimina os dados do disco em definitivo."))
+    }
+}
+
+fn cleanup_detail(s: State, detail: str, clean: bool) -> str {
+    if clean { return detail.clone() }
+    let warning = tr(s, "Unencrypted copies may remain in %TEMP%\\BlooRAR-drag-v2.", "Cópias sem criptografia podem restar em %TEMP%\\BlooRAR-drag-v2.")
+    "$detail $warning"
+}

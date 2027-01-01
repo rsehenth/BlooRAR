@@ -1,0 +1,192 @@
+/// Compact operation window. It owns its layout and shares the archive worker with the main window.
+namespace bloorar.gui
+
+fn operation_button(name: str) -> ui.Id {
+    ui.key("operation").child("actions").child(name)
+}
+
+fn duration(ms: u64) -> str {
+    let seconds = ms / 1000
+    let minutes = seconds / 60
+    let tail = two((seconds % 60).to_u32())
+    if minutes < 60 { "${two(minutes.to_u32())}:$tail" }
+    else { "${minutes / 60}:${two((minutes % 60).to_u32())}:$tail" }
+}
+
+fn operation_title(s: State) -> str {
+    match s.operation.kind {
+        .Creating => tr(s, "Create ZIP", "Criar ZIP")
+        .Extracting => if s.operation.selection { tr(s, "Extract selection", "Extrair seleção") } else { tr(s, "Extract archive", "Extrair arquivo") }
+        _ => tr(s, "Verify archive", "Verificar arquivo")
+    }
+}
+
+fn operation_value(mut v: ui.View<Msg>, key: str, value: str, width: f32, style: ui.StyleId) {
+    let shown = fit(mut v, value, width, ui.Font { size_pt: 13.0 })
+    v.text(key, shown, style)
+    if shown != value { v.describe_label(value) }
+}
+
+fn operation_fact(mut v: ui.View<Msg>, p: Palette, key: str, label: str, value: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        let heading = text_style(mut v, p.muted, 12.0)
+        let number = strong(mut v, p.ink, 15.0)
+        v.text("label", label, heading)
+        v.text("value", value, number)
+    }
+}
+
+fn operation_view(s: State, mut v: ui.View<Msg>) {
+    let op = s.operation
+    let p = palette(is_light(s))
+    let active = !(s.busy is .Idle)
+    let width = op.width - 44.0
+    let background = v.style(ui.Style { bg: .Some(p.window), pad: ui.Insets.xy(22.0, 17.0), clip_children: true })
+    v.col("operation", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: background }) { mut v =>
+        v.describe_locale(if s.lang is .Portuguese { "pt-BR" } else { "en-US" })
+        let ink = text_style(mut v, p.ink, 13.0)
+        let note = text_style(mut v, p.muted, 13.0)
+        let title = strong(mut v, p.ink, 22.0)
+        let label = strong(mut v, p.muted, 12.0)
+        v.row("heading", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            if s.operation_art is .Some(mark) {
+                v.image("mark", ui.Size { w: 38.0, h: 38.0 }, mark)
+                v.describe_image("BlooRAR")
+            }
+            v.text("title", operation_title(s), title)
+            v.describe_heading()
+        }
+        line(mut v, "rule", p)
+        v.col("paths", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.text("archive-label", tr(s, "Archive", "Arquivo compactado"), label)
+            let name = file_name(op.path)
+            let shown = fit(mut v, name, width, ui.Font { size_pt: 13.0 })
+            v.text("archive", shown, ink)
+            v.describe_label(op.path)
+            if !op.dest.is_empty() {
+                v.text("dest-label", tr(s, "Destination", "Destino"), label)
+                operation_value(mut v, "dest", op.dest, width, ink)
+            }
+        }
+        operation_meter(mut v, s, p, width, active)
+        let waiting = tr(s, "Calculating…", "Calculando…")
+        let rate = if !active || s.cancelling { "—" }
+            else if op.rate == 0 || op.bytes >= op.total { waiting.clone() }
+            else { "${format_size(op.rate, s.lang)}/s" }
+        let remaining = if !active || s.cancelling { "—" }
+            else if op.rate == 0 || op.bytes >= op.total { waiting }
+            else { duration((((op.total - op.bytes - 1) / op.rate) + 1) * 1000) }
+        v.row("timing", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            operation_fact(mut v, p, "elapsed", tr(s, "Elapsed", "Decorrido"), duration(op.elapsed))
+            operation_fact(mut v, p, "speed", tr(s, "Recent speed", "Velocidade recente"), rate)
+            operation_fact(mut v, p, "remaining", tr(s, "Estimated time left", "Tempo restante estimado"), remaining)
+        }
+        v.rect("spacer", ui.Box { w: .Fill, h: .Fill })
+        if active {
+            let tip = if s.cancelling {
+                tr(s, "Stopping safely. Files already published stay in place.", "Encerrando com segurança. Arquivos já gravados permanecem no destino.")
+            } else if op.close_confirm {
+                tr(s, "Cancel this operation? Files already published stay in place.", "Cancelar esta operação? Arquivos já gravados permanecem no destino.")
+            } else { "" }
+            if !tip.is_empty() {
+                v.text_box("close-note", tip, .Fill, .Hug, note)
+                v.describe_live_polite()
+            }
+        }
+        let primary_style = primary(mut v, p)
+        let secondary_style = secondary(mut v, p)
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            if active && op.close_confirm && !s.cancelling {
+                v.button_styled("keep", tr(s, "Keep working", "Continuar operação"), secondary_style, .KeepWorking)
+                v.button_styled("cancel", tr(s, "Cancel operation", "Cancelar operação"), primary_style, .Cancel)
+            } else {
+                let main = if s.main_open { tr(s, "Return to BlooRAR", "Voltar ao BlooRAR") } else { tr(s, "Open BlooRAR", "Abrir BlooRAR") }
+                v.button_styled("main", main, secondary_style, .ShowMain)
+                if !active { v.button_styled("close", tr(s, "Close", "Fechar"), primary_style, .CloseOperation) }
+                else if !s.cancelling { v.button_styled("cancel", tr(s, "Cancel", "Cancelar"), secondary_style, .Cancel) }
+            }
+        }
+        v.key(.Escape, ui.Mods {}, if active && op.close_confirm { .KeepWorking } else { .CloseOperation })
+    }
+}
+
+fn operation_meter(mut v: ui.View<Msg>, s: State, p: Palette, width: f32, active: bool) {
+    let op = s.operation
+    let pane = v.style(ui.Style { bg: .Some(p.list), border: .Some(p.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 11.0), clip_children: true })
+    v.col("progress", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: pane }) { mut v =>
+        if !active { operation_result(mut v, s, p, width - 30.0); return }
+        let heading = strong(mut v, p.ink, 14.0)
+        let body = text_style(mut v, p.muted, 13.0)
+        let known = op.planned && op.total > 0
+        let share = if known { std.num.min(1.0, op.bytes.to_f64() / op.total.to_f64()).to_f32() } else { 0.0 }
+        let status = if s.cancelling { tr(s, "Cancelling…", "Cancelando…") }
+            else if known && op.bytes >= op.total { tr(s, "Finishing…", "Finalizando…") }
+            else if !op.planned { tr(s, "Preparing…", "Preparando…") }
+            else { tr(s, "Processing…", "Processando…") }
+        v.row("progress-header", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("status", status, heading)
+            if known && op.bytes < op.total { v.text("percent", "${std.num.min(99u64, (share * 100.0).to_u64())}%", heading) }
+        }
+        let track = v.style(ui.Style { bg: .Some(p.hover), radius: 4.0 })
+        let fill = v.style(ui.Style { bg: .Some(p.accent), radius: 4.0 })
+        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, style: track }) { mut v =>
+            if known {
+                v.rect("fill", ui.Box { w: .Fixed { pt: (width - 30.0) * share }, h: .Fixed { pt: 8.0 }, style: fill })
+            }
+        }
+        if known {
+            v.describe_label(tr(s, "Overall progress", "Progresso geral"))
+            v.describe_range(share * 100.0, 0.0, 100.0)
+        }
+        let of = tr(s, "of", "de")
+        let unit = if op.kind is .Verifying { tr(s, "entries verified", "entradas verificadas") }
+            else if op.kind is .Extracting { tr(s, "files saved", "arquivos gravados") }
+            else { tr(s, "files processed", "arquivos processados") }
+        let bytes = if op.planned { "${format_size(op.bytes, s.lang)} $of ${format_size(op.total, s.lang)}" } else { "—" }
+        let items = if op.planned { "${op.items} $of ${op.items_total} $unit" } else { "—" }
+        if op.planned { v.text("counts", "$items  ·  $bytes", body) }
+        let current = if op.item.is_empty() { "—" } else { op.item.clone() }
+        operation_value(mut v, "item", "${tr(s, "Recent item:", "Item recente:")} $current", width - 30.0, body)
+    }
+}
+
+fn operation_result(mut v: ui.View<Msg>, s: State, p: Palette, width: f32) {
+    let .Some(outcome) = s.outcome else { return }
+    let detail = ""
+    let summary = ""
+    let title = tr(s, "Operation complete", "Operação concluída")
+    let tone = p.ok
+    if outcome.report is .Some(r) {
+        let unit = if outcome.job is .Verifying { tr(s, "Entries verified", "Entradas verificadas") }
+            else if outcome.job is .Extracting { tr(s, "Files saved", "Arquivos gravados") }
+            else { tr(s, "Files in ZIP", "Arquivos no ZIP") }
+        summary = "$unit: ${r.files}  ·  ${format_size(r.bytes, s.lang)}"
+        if r.skipped > 0 { summary.push("  ·  ${tr(s, "Skipped", "Ignorados")}: ${r.skipped}") }
+        if !r.problems.is_empty() {
+            let cancelled = r.problems.any({ issue => issue is .Cancelled })
+            title = if cancelled { tr(s, "Operation cancelled", "Operação cancelada") } else { tr(s, "Completed with errors", "Concluída com erros") }
+            tone = p.danger
+            if !cancelled || r.problems.len() > 1 {
+                detail = bloorar.i18n.problem(s.lang, r.problems[0])
+                if r.problems.len() > 1 { detail.push("  (+${r.problems.len() - 1})") }
+            }
+        }
+    }
+    if outcome.issue is .Some(issue) {
+        title = if issue is .Cancelled { tr(s, "Operation cancelled", "Operação cancelada") } else { tr(s, "Operation failed", "Falha na operação") }
+        tone = p.danger
+        detail = bloorar.i18n.problem(s.lang, issue)
+    }
+    if outcome.job is .Extracting && outcome.report is .Some(r) && !r.problems.is_empty() && r.files > 0 {
+        summary.push("  ·  ${tr(s, "Kept in destination", "Mantidos no destino")}")
+    }
+    let head = strong(mut v, tone, 16.0)
+    let body = text_style(mut v, p.ink, 13.0)
+    v.text("status", title, head)
+    v.describe_live_polite()
+    if !summary.is_empty() { operation_value(mut v, "summary", summary, width, body) }
+    if !detail.is_empty() { operation_value(mut v, "detail", detail, width, body) }
+    if detail.is_empty() && s.operation.selection && outcome.report is .Some(r) && r.problems.is_empty() {
+        operation_value(mut v, "scope", bloorar.i18n.partial_check(s.lang), width, body)
+    }
+}

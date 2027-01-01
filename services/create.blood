@@ -16,7 +16,7 @@ pub struct Options {
     pub overwrite: Overwrite = .Refuse
 }
 
-priv struct Source { path: str, name: str, size: u64, unix_time: i64, is_dir: bool }
+priv struct Source { path: str, name: str, size: u64, unix_time: i64, is_dir: bool, snapshot: std.sys.Stat }
 
 @derive(Copy)
 priv struct Chunk { source: u64, at: u64, len: u64 }
@@ -26,14 +26,36 @@ priv struct Packed { bytes: Vec<u8>, crc: u32 }
 /// Packs `inputs` (files or folders) into a new archive at `out`. Any unreadable input fails the
 /// whole job: an archive that silently lacks files is worse than none.
 pub fn create(out: str, inputs: [str], opts: Options, p: Progress) -> Report
-    needs { std.sys.Fs, std.tasks.Tasks, WinPublish } fails { bloorar.engine.Problem }
+    needs { std.sys.Fs, std.tasks.Tasks, WinPublish, WinExtract } fails { bloorar.engine.Problem }
 {
     let report = Report {}
-    let sources = gather(inputs, mut report)?
-    for s in sources { let _ = p.total.fetch_add(s.size, .Relaxed) }
-    let file = open_output(out, opts.overwrite) catch { e => fail io(e) }
+    check_stop(p)?
+    if inputs.is_empty() { fail .NoSources }
+    let target = zip_absolute(out)?
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, target) catch { _ => fail .Io { path: out.clone(), kind: .Invalid } }
+    let leaf = std.path.file_name_in(flavor, target) ?? ""
+    let _ = bloorar.engine.safe_path(leaf) catch { why => fail .Name { name: leaf.clone(), why } }
+    let held = WindowsDirs { handles: [] }
+    defer { held.close() }
+    zip_hold(mut held, parent, true)?
+    let destination = std.path.join_in(flavor, zip_canonical(held, parent)?, leaf)
+    let sources = gather(inputs, destination, p)?
+    let bytes: u64 = 0
+    let files: u64 = 0
+    for s in sources { if !s.is_dir { files += 1; bytes += s.size } }
+    set_progress_totals(p, bytes, files)
+    check_stop(p)?
+    let file = open_output(destination, opts.overwrite) catch { e => fail io(e) }
     try {
-        write_archive(file.fd, out, sources, opts.level, p)?
+        write_archive(file.fd, destination, sources, opts.level, p)?
+        for source in sources {
+            check_stop(p)?
+            let current = WindowsDirs { handles: [] }
+            defer { current.close() }
+            zip_hold(mut current, source.path, false)?
+            check_source(source)?
+        }
         check_stop(p)?
     } catch {
         e => { file.discard() catch { cleanup => fail io(cleanup) }; fail e }
@@ -43,36 +65,140 @@ pub fn create(out: str, inputs: [str], opts: Options, p: Progress) -> Report
     report
 }
 
-priv fn gather(inputs: [str], mut report: Report) -> Vec<Source> needs { std.sys.Fs } fails { bloorar.engine.Problem } {
-    let out: Vec<Source> = []
+priv fn path_key(path: str) -> str {
+    let slashed = path.replace("\\", "/")
+    if std.os.target() is .Windows { slashed.upper() } else { slashed }
+}
+
+priv fn inside_folder(paths: Map<str, bool>, key: str) -> bool {
+    for i in 0..key.len() {
+        if key.byte(i) == 47 && (paths.get(key[0..i]) ?? false) { return true }
+    }
+    false
+}
+
+priv fn gather(inputs: [str], destination: str, p: Progress) -> Vec<Source>
+    needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem }
+{
+    let roots: Vec<Source> = []
+    let paths = Map.new<str, bool>()
+    let ids = Set.new<std.sys.FileId>()
+    let flavor = std.path.host_flavor()
     for raw in inputs {
-        let input = std.path.normalize_in(std.path.host_flavor(), raw)
-        let full = std.sys.Fs.resolve(input) catch { e => fail io(e) }
-        let base = std.path.file_name_in(.Posix, full.replace("\\", "/")) ?? ""
-        let before = out.len()
-        add(input, base, mut out, mut report)?
-        if out.len() == before || !out[out.len() - 1].is_dir { continue }
-        let walk = std.fs_ops.walk_dir_report(input) catch { e => fail io(e) }
-        if walk.skipped.len() > 0 { fail .Io { path: walk.skipped[0].clone(), kind: .Denied } }
-        for w in walk.entries {
-            let rel = std.path.relative_in(.Posix, input.replace("\\", "/"), w.path.replace("\\", "/"))
-            add(w.path, if base.is_empty() { rel } else { "$base/$rel" }, mut out, mut report)?
+        check_stop(p)?
+        let source = source_root(raw)?
+        let path = source.path.clone()
+        let key = path_key(path)
+        if paths.contains(key) { fail .DuplicateSource { path: path.clone() } }
+        if source.snapshot.file_id() is .Some(id) && !ids.insert(id) { fail .DuplicateSource { path: path.clone() } }
+        paths.insert(move key, source.is_dir)
+        roots.push(move source)
+    }
+    for root in roots {
+        check_stop(p)?
+        if inside_folder(paths, path_key(root.path)) { fail .OverlappingSource { path: root.path.clone() } }
+    }
+    let target = path_key(destination)
+    if paths.contains(target) || inside_folder(paths, target) { fail .OutputInSource { path: destination.clone() } }
+
+    let out: Vec<Source> = []
+    let names = Set.new<str>()
+    for root in move roots {
+        let at = out.len()
+        add_source(move root, mut out, mut names)?
+        let i = at
+        while i < out.len() {
+            check_stop(p)?
+            let source = out[i].clone()
+            i += 1
+            if !source.is_dir { continue }
+            let held = WindowsDirs { handles: [] }
+            defer { held.close() }
+            zip_hold(mut held, source.path, false)?
+            check_source(source)?
+            let children = std.sys.Fs.list(source.path) catch { e => fail io(e) }
+            for entry in children {
+                check_stop(p)?
+                let path = std.path.join_in(flavor, source.path, entry.name)
+                let child = WindowsDirs { handles: [] }
+                defer { child.close() }
+                zip_hold(mut child, path, false)?
+                add_source(source_entry(path, "${source.name}${entry.name}")?, mut out, mut names)?
+            }
         }
     }
     out
 }
 
-priv fn add(path: str, name: str, mut out: Vec<Source>, mut report: Report) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
-    let st = std.sys.Fs.lstat(path) catch { e => fail io(e) }
-    let _ = bloorar.engine.safe_path(name) catch { why => fail .Name { name: name.clone(), why } }
-    if name.len() > 65_000 { fail .Name { name: name.clone(), why: .TooLong } }
-    let unix_time = st.modified.ns / 1_000_000_000
-    match st.kind {
-        .File => out.push(Source { path: path.clone(), name: name.clone(), size: st.len, unix_time, is_dir: false })
-        .Dir => out.push(Source { path: path.clone(), name: "$name/", size: 0, unix_time, is_dir: true })
-        // Links and devices are never followed: they can point outside the chosen folder.
-        _ => { report.skipped += 1; report.problems.push(.Link { name: name.clone() }) }
+/// Opens a chosen file or folder without following links and names it after itself.
+priv fn source_root(raw: str) -> Source needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem } {
+    let full = zip_absolute(raw)?
+    let held = WindowsDirs { handles: [] }
+    defer { held.close() }
+    zip_hold(mut held, full, false)?
+    let path = zip_canonical(held, full)?
+    source_entry(path, std.path.file_name_in(std.path.host_flavor(), path) ?? "")?
+}
+
+pub struct Admission {
+    pub added: Vec<str> = []
+    /// The paths left out, each with the reason.
+    pub refused: Vec<(str, bloorar.engine.Problem)> = []
+}
+
+/// Sorts out paths offered as sources by the rules of `create`, against those already chosen and
+/// each other. Only the paths themselves are looked at: `create` still checks folder contents and
+/// the destination.
+pub fn admit(chosen: [str], offered: [str]) -> Admission needs { std.sys.Fs, WinExtract } {
+    let result = Admission {}
+    let paths = Map.new<str, bool>()
+    let ids = Set.new<std.sys.FileId>()
+    let names = Set.new<str>()
+    // One already chosen that is no longer valid is for `create` to report.
+    for raw in chosen { let _ = try admit_one(raw, mut paths, mut ids, mut names) }
+    for raw in offered {
+        match try admit_one(raw, mut paths, mut ids, mut names) {
+            .Ok(()) => result.added.push(raw.clone())
+            .Err(why) => result.refused.push((raw.clone(), why.clone()))
+        }
     }
+    result
+}
+
+priv fn admit_one(raw: str, mut paths: Map<str, bool>, mut ids: Set<std.sys.FileId>, mut names: Set<str>)
+    needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem }
+{
+    let source = source_root(raw)?
+    let key = path_key(source.path)
+    let id = source.snapshot.file_id()
+    if paths.contains(key) || (id is .Some(known) && ids.contains(known)) { fail .DuplicateSource { path: source.path.clone() } }
+    if inside_folder(paths, key) { fail .OverlappingSource { path: source.path.clone() } }
+    if source.is_dir {
+        let prefix = "$key/"
+        for other in paths.keys_view() { if other.starts_with(prefix) { fail .OverlappingSource { path: source.path.clone() } } }
+    }
+    if !names.insert(bloorar.engine.plain_path(source.name).upper()) { fail .SourceNameConflict { name: source.name.clone() } }
+    if id is .Some(known) { let _ = ids.insert(known) }
+    paths.insert(move key, source.is_dir)
+}
+
+priv fn source_entry(path: str, name: str) -> Source needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let snapshot = std.sys.Fs.lstat(path) catch { e => fail io(e) }
+    if !(snapshot.kind is .File || snapshot.kind is .Dir) { fail .Link { name: path.clone() } }
+    let safe = bloorar.engine.safe_path(name) catch { why => fail .Name { name: name.clone(), why } }
+    let is_dir = snapshot.kind is .Dir
+    Source { path: path.clone(), name: if is_dir { "$safe/" } else { safe }, size: if is_dir { 0 } else { snapshot.len },
+        unix_time: snapshot.modified.ns / 1_000_000_000, is_dir, snapshot }
+}
+
+priv fn add_source(move source: Source, mut out: Vec<Source>, mut names: Set<str>) fails { bloorar.engine.Problem } {
+    if !names.insert(bloorar.engine.plain_path(source.name).upper()) { fail .SourceNameConflict { name: source.name.clone() } }
+    out.push(move source)
+}
+
+priv fn check_source(s: Source) needs { std.sys.Fs } fails { bloorar.engine.Problem } {
+    let now = std.sys.Fs.lstat(s.path) catch { e => fail io(e) }
+    if now != s.snapshot { fail .Changed { path: s.path.clone() } }
 }
 
 /// Buffered writer that knows its file offset.
@@ -86,7 +212,7 @@ priv fn Sink.flush(mut s: Sink, fd: std.os.Fd, path: str) needs { std.sys.Fs } f
     s.buffer.clear()
 }
 
-priv fn write_archive(fd: std.os.Fd, out: str, sources: Vec<Source>, level: u8, p: Progress) needs { std.sys.Fs, std.tasks.Tasks } fails { bloorar.engine.Problem } {
+priv fn write_archive(fd: std.os.Fd, out: str, sources: Vec<Source>, level: u8, p: Progress) needs { std.sys.Fs, std.tasks.Tasks, WinExtract } fails { bloorar.engine.Problem } {
     let sink = Sink {}
     let records = Vec.with_capacity<bloorar.engine.Record>(sources.len())
     let batch: Vec<Chunk> = []
@@ -111,7 +237,11 @@ priv fn write_archive(fd: std.os.Fd, out: str, sources: Vec<Source>, level: u8, 
             let c = batch[i]
             i += 1
             match move r {
-                .Ok(x) => place(sources[c.source], c, move x, level, fd, out, mut sink, mut records)?
+                .Ok(x) => {
+                    let s = sources[c.source]
+                    place(s, c, move x, level, fd, out, mut sink, mut records)?
+                    if !s.is_dir && c.at + c.len == s.size { completed(p) }
+                }
                 .Err(e) => fail e
             }
         }
@@ -126,20 +256,17 @@ priv fn write_archive(fd: std.os.Fd, out: str, sources: Vec<Source>, level: u8, 
 }
 
 /// Reads and compresses one chunk. Every chunk but a file's last is left open for the next.
-priv fn squeeze(s: Source, c: Chunk, level: u8, p: Progress) -> Packed needs { std.sys.Fs } fails { bloorar.engine.Problem } {
-    if c.len == 0 { return Packed { bytes: [], crc: 0 } }
+priv fn squeeze(s: Source, c: Chunk, level: u8, p: Progress) -> Packed needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem } {
     check_stop(p)?
-    let fd = std.sys.Fs.open(s.path, .Read) catch { e => fail io(e) }
-    defer { std.sys.Fs.close_quiet(move fd) }
+    if c.at == 0 && !s.is_dir { started(p, s.name) }
+    let raw = read_chunk(s, c)?
+    if c.len == 0 { return Packed { bytes: [], crc: 0 } }
     let last = c.at + c.len == s.size
-    let raw = std.sys.Fs.read_exact_at(fd, c.at, c.len) catch {
-        std.sys.IoError { kind: .UnexpectedEof, .. } => fail .Changed { path: s.path.clone() }
-        std.sys.IoError { kind, .. } => fail .Io { path: s.path.clone(), kind }
-    }
-    if last && (std.sys.Fs.size(fd) catch { e => fail io(e) }) != s.size { fail .Changed { path: s.path.clone() } }
     let crc = std.hash.crc32(raw)
-    let _ = p.done.fetch_add(c.len, .Relaxed)
-    if level == 0 { return Packed { bytes: move raw, crc } }
+    if level == 0 {
+        let _ = p.done.fetch_add(c.len, .Relaxed)
+        return Packed { bytes: move raw, crc }
+    }
     let bytes = Vec.with_capacity<u8>(raw.len() / 2)
     std.compress.deflate.deflate_level_into(raw, level, mut bytes)
     if !last {
@@ -147,7 +274,27 @@ priv fn squeeze(s: Source, c: Chunk, level: u8, p: Progress) -> Packed needs { s
         // Only a std encoder bug could make this fail; refuse to write a bad archive.
         bloorar.engine.make_joinable(mut bytes, mut scratch) catch { _ => fail .Damaged { name: s.name.clone() } }
     }
+    let _ = p.done.fetch_add(c.len, .Relaxed)
     Packed { bytes, crc }
+}
+
+priv fn read_chunk(s: Source, c: Chunk) -> Vec<u8> needs { std.sys.Fs, WinExtract } fails { bloorar.engine.Problem } {
+    let held = WindowsDirs { handles: [] }
+    defer { held.close() }
+    zip_hold(mut held, s.path, false)?
+    check_source(s)?
+    if s.is_dir { return [] }
+    let fd = std.sys.Fs.open(s.path, .Read) catch { e => fail io(e) }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let stat = std.sys.Fs.stat_fd(fd) catch { e => fail io(e) }
+    if stat != s.snapshot { fail .Changed { path: s.path.clone() } }
+    if c.len == 0 { return [] }
+    let raw = std.sys.Fs.read_exact_at(fd, c.at, c.len) catch {
+        std.sys.IoError { kind: .UnexpectedEof, .. } => fail .Changed { path: s.path.clone() }
+        std.sys.IoError { kind, .. } => fail .Io { path: s.path.clone(), kind }
+    }
+    if (std.sys.Fs.stat_fd(fd) catch { e => fail io(e) }) != s.snapshot { fail .Changed { path: s.path.clone() } }
+    raw
 }
 
 /// Appends one compressed chunk, with its file's header before the first chunk. The header is

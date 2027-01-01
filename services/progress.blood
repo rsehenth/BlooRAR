@@ -5,10 +5,23 @@ pub struct Progress {
     pub done: Atomic<u64>
     pub total: Atomic<u64>
     pub stop: Atomic<bool>
+    pub items_done: Atomic<u64>
+    pub items_total: Atomic<u64>
+    pub planned: Atomic<bool>
+    pub item: Option<std.sync.Channel<str>>
 }
 
-pub fn Progress.new() -> Progress {
-    Progress { done: Atomic.new(0u64), total: Atomic.new(0u64), stop: Atomic.new(false) }
+pub fn Progress.close(move p: Progress) {
+    let Progress { item, .. } = move p
+    if move item is .Some(channel) { std.sync.Channel.close_drain(move channel, { move _ => () }) }
+}
+
+pub fn Progress.new(track_items: bool = false) -> Progress {
+    Progress {
+        done: Atomic.new(0u64), total: Atomic.new(0u64), stop: Atomic.new(false),
+        items_done: Atomic.new(0u64), items_total: Atomic.new(0u64), planned: Atomic.new(false),
+        item: if track_items { .Some(std.sync.Channel.new<str>(1)) } else { .None },
+    }
 }
 
 /// Prepares for the next job.
@@ -16,9 +29,28 @@ pub fn Progress.reset(p: Progress) {
     p.done.store(0, .Relaxed)
     p.total.store(0, .Relaxed)
     p.stop.store(false, .Relaxed)
+    p.items_done.store(0, .Relaxed)
+    p.items_total.store(0, .Relaxed)
+    p.planned.store(false, .Relaxed)
+    if p.item is .Some(channel) { let _ = channel.try_recv() }
 }
 
 pub fn Progress.cancel(p: Progress) { p.stop.store(true, .Relaxed) }
+
+priv fn set_progress_totals(p: Progress, bytes: u64, items: u64) {
+    p.total.store(bytes, .Relaxed)
+    p.items_total.store(items, .Relaxed)
+    p.planned.store(true, .Release)
+}
+
+/// Workers never wait for the UI. With parallel work the next sample represents one of the items started.
+priv fn started(p: Progress, name: str) {
+    if p.item is .Some(channel) && channel.len() == 0 { let _ = channel.try_send(name.clone()) }
+}
+
+priv fn completed(p: Progress) {
+    if p.item.is_some() { let _ = p.items_done.fetch_add(1, .Relaxed) }
+}
 
 priv fn check_stop(p: Progress) fails { bloorar.engine.Problem } {
     if p.stop.load(.Relaxed) { fail .Cancelled }

@@ -11,13 +11,45 @@ pub enum Problem {
     /// The file is an archive of a kind BlooRAR cannot open yet.
     NotSupported { path: str, kind: Kind }
     Method { name: str, method: u16 }
+    /// Encrypted in a way BlooRAR cannot read: ZIP, RAR 2 or an unknown version.
     Encrypted { name: str }
+    /// The archive needs a password and none was given.
+    PasswordNeeded { path: str }
+    /// The archive says the password is wrong. Nothing was decoded.
+    WrongPassword { path: str }
+    /// The password opened other entries, but not this one.
+    OtherPassword { name: str }
+    /// Decryption gave wrong contents, and the archive stores nothing to tell a wrong password from damage.
+    PasswordOrDamage { name: str }
+    /// Empty, not UTF-8, or longer than the 127 UTF-16 units RAR uses.
+    BadPassword
+    /// More UTF-16 units than a standard SHA-1 can turn into the keys of a RAR 4 archive.
+    LongPassword { path: str }
+    /// Opening the archive would repeat the key derivation more often than BlooRAR accepts.
+    KeyCost { path: str }
+    /// The cryptography of the operating system failed.
+    Crypto { code: u32 }
     Name { name: str, why: UnsafeName }
     Duplicate { name: str }
+    NoSources
+    DuplicateSource { path: str }
+    OverlappingSource { path: str }
+    SourceNameConflict { name: str }
+    OutputInSource { path: str }
+    /// A selected path matches no entry: a typing mistake, or the archive changed since it was listed.
+    Missing { name: str }
     /// A link stands where a folder should be, or the entry itself is a link.
     Link { name: str }
     Damaged { name: str }
-    /// An input file changed size while it was being read.
+    /// One file of a RAR set holds wrong bytes for this entry.
+    DamagedPart { name: str, path: str }
+    /// A file of a RAR set is not there.
+    MissingPart { path: str }
+    /// The archive belongs to a set, but its own name does not say which part it is.
+    PartName { path: str }
+    /// Decoding needs more memory than BlooRAR gives one archive.
+    Dictionary { name: str, bytes: u64 }
+    /// A file is not the one that was read before.
     Changed { path: str }
     Cancelled
 }
